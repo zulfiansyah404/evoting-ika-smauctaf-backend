@@ -32,6 +32,8 @@ func InitDB() *gorm.DB {
 
 	err = db.AutoMigrate(
 		&models.User{},
+		&models.Election{},
+		&models.Candidate{},
 	)
 	
 	if err != nil {

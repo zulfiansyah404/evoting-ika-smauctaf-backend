@@ -6,12 +6,12 @@ import (
 )
 
 type Election struct {
-    ID          uint           `gorm:"primaryKey" json:"id"`
+    ID          uint           `gorm:"primaryKe y" json:"id"`
     Name        string         `gorm:"not null" json:"name"`
     Description string         `json:"description"`
     StartTime   time.Time      `gorm:"not null" json:"start_time"`
     EndTime     time.Time      `gorm:"not null" json:"end_time"`
-    Candidates  []Candidate    `gorm:"foreignKey:EventID" json:"candidates"`
+    Candidates  []Candidate    `json:"candidates"`
     CreatedAt   time.Time      `json:"created_at"`
     UpdatedAt   time.Time      `json:"updated_at"`
     DeletedAt   gorm.DeletedAt `gorm:"index" json:"deleted_at"`

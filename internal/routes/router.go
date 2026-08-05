@@ -12,19 +12,25 @@ import (
 // SetupRouter adalah titik masuk untuk konfigurasi semua rute
 func SetupRouter(db *gorm.DB, rdb *redis.Client) *gin.Engine {
 	r := gin.Default()
+	// global recovery middleware that returns standardized responses
+	r.Use(middleware.Recovery())
 
 	// 1. Inisialisasi semua Handlers
 	userHandler := handlers.NewUserHandler(db)
-	
+	candidateHandler := handlers.NewCandidateHandler(db)
+	electionHandler := handlers.NewElectionHandler(db)
+	// ballotHandler := handlers.NewBallotHandler(db, rdb)
+
 	// 2. Buat Base Grouping
 	api := r.Group("/api")
-	
+
 	// Grup Admin (dengan middleware)
 	admin := api.Group("/admin")
 	admin.Use(middleware.RequireAdmin())
 
 	// 3. Panggil dan daftarkan rute dari masing-masing file
 	UserRoutes(api, admin, userHandler)
-
+	CandidateRoutes(api, admin, candidateHandler)
+	ElectionRoutes(api, admin, electionHandler)
 	return r
 }

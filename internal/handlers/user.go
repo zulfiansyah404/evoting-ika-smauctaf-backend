@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"time"
 
 	"evoting-ika-smauctaf-backend/internal/models"
+	"evoting-ika-smauctaf-backend/internal/response"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -23,14 +25,16 @@ func NewUserHandler(db *gorm.DB) *UserHandler {
 /* Function 1: Login */
 func (h *UserHandler) Login(c *gin.Context) {
 	var input models.User
+
+	fmt.Println(input)
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Username dan password wajib"})
+		response.JSONError(c, http.StatusBadRequest, "Username dan password wajib", nil)
 		return
 	}
 
 	var user models.User
 	if err := h.DB.Where("username = ?", input.Username).First(&user).Error; err != nil || !user.CheckPassword(input.PasswordHash) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Kredensial tidak valid"})
+		response.JSONError(c, http.StatusUnauthorized, "Kredensial tidak valid", nil)
 		return
 	}
 
@@ -41,63 +45,63 @@ func (h *UserHandler) Login(c *gin.Context) {
 	})
 	tokenString, _ := token.SignedString([]byte(os.Getenv("JWT_SECRET")))
 
-	c.JSON(http.StatusOK, gin.H{"token": tokenString})
+	response.JSONSuccess(c, gin.H{"token": tokenString}, "login successful")
 }
 
 /* Function 2: Add User */
 func (h *UserHandler) AddUser(c *gin.Context) {
 	var newUser models.User
 	if err := c.ShouldBindJSON(&newUser); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Data tidak valid"})
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
 		return
 	}
 	h.DB.Create(&newUser)
-	c.JSON(http.StatusCreated, gin.H{"message": "User dibuat", "user_id": newUser.ID})
+	response.JSONCreated(c, gin.H{"user_id": newUser.ID}, "User dibuat")
 }
 
 /* Function 3: Get Users */
 func (h *UserHandler) GetUsers(c *gin.Context) {
 	var users []models.User
 	if err := h.DB.Find(&users).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil data user"})
+		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil data user", nil)
 		return
 	}
-	c.JSON(http.StatusOK, users)
+	response.JSONSuccess(c, users, "")
 }
 
 /* Function 4: Get User by ID */
 func (h *UserHandler) GetUserByID(c *gin.Context) {
 	var user models.User
 	if err := h.DB.First(&user, c.Param("id")).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User tidak ditemukan"})
+		response.JSONError(c, http.StatusNotFound, "User tidak ditemukan", nil)
 		return
 	}
-	c.JSON(http.StatusOK, user)
+	response.JSONSuccess(c, user, "")
 }
 
 /* Function 5: Update User */
 func (h *UserHandler) UpdateUser(c *gin.Context) {
 	var user models.User
 	if err := h.DB.First(&user, c.Param("id")).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User tidak ditemukan"})
+		response.JSONError(c, http.StatusNotFound, "User tidak ditemukan", nil)
 		return
 	}
 
 	var input models.User
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Data tidak valid"})
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
 		return
 	}
 
 	h.DB.Model(&user).Updates(input)
-	c.JSON(http.StatusOK, gin.H{"message": "User diperbarui"})
+	response.JSONSuccess(c, nil, "User diperbarui")
 }
 
 /* Function 6: Delete User */
 func (h *UserHandler) DeleteUser(c *gin.Context) {
 	if err := h.DB.Delete(&models.User{}, c.Param("id")).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal menghapus user"})
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus user", nil)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "User dihapus"})
+	response.JSONSuccess(c, nil, "User dihapus")
 }

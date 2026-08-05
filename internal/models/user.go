@@ -12,9 +12,9 @@ type User struct {
 	Username     string `gorm:"unique;not null" json:"username" binding:"required"`
 	PasswordHash string `gorm:"not null" json:"password" binding:"required"`
 	Role         string `gorm:"default:'voter'" json:"role"`
-	Email		 string `gorm:"unique" json:"email"`
-	Number	 	 string `gorm:"unique" json:"number"`
-	IDBatch		 string `gorm:"not null" json:"id_batch"`
+	Email		 string `gorm:"unique" json:"email" binding:"required,email"`
+	Number	 	 string `gorm:"unique" json:"number" binding:"required"`
+	IDBatch		 string `gorm:"not null" json:"id_batch" binding:"required"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"deleted_at"`
