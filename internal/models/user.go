@@ -8,13 +8,12 @@ import (
 )
 
 type User struct {
-	ID           uint   `gorm:"primaryKey" json:"id"`
-	Username     string `gorm:"unique;not null" json:"username" binding:"required"`
+	ID           uint   `gorm:"primaryKey" json:"id"`	
 	PasswordHash string `gorm:"not null" json:"password" binding:"required"`
 	Role         string `gorm:"default:'voter'" json:"role"`
-	Email		 string `gorm:"unique" json:"email" binding:"required,email"`
-	Number	 	 string `gorm:"unique" json:"number" binding:"required"`
-	IDBatch		 string `gorm:"not null" json:"id_batch" binding:"required"`
+	Email		 string `gorm:"unique" json:"email" binding:"required"`
+	Number	 	 string `gorm:"unique" json:"number"`
+	IDBatch		 string `gorm:"not null" json:"id_batch"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"deleted_at"`

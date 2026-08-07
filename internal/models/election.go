@@ -6,11 +6,11 @@ import (
 )
 
 type Election struct {
-    ID          uint           `gorm:"primaryKe y" json:"id"`
-    Name        string         `gorm:"not null" json:"name"`
+    ID          uint           `gorm:"primaryKey" json:"id"`
+    Name        string         `gorm:"not null" json:"name" binding:"required"`
     Description string         `json:"description"`
-    StartTime   time.Time      `gorm:"not null" json:"start_time"`
-    EndTime     time.Time      `gorm:"not null" json:"end_time"`
+    StartTime   time.Time      `gorm:"not null" json:"start_time" binding:"required"`
+    EndTime     time.Time      `gorm:"not null" json:"end_time" binding:"required"`
     Candidates  []Candidate    `json:"candidates"`
     CreatedAt   time.Time      `json:"created_at"`
     UpdatedAt   time.Time      `json:"updated_at"`

@@ -3,7 +3,6 @@ package handlers
 import (
 	"evoting-ika-smauctaf-backend/internal/models"
 	"evoting-ika-smauctaf-backend/internal/response"
-	"fmt"
 
 	// "evoting-ika-smauctaf-backend/internal/utils"
 	"net/http"
@@ -34,10 +33,9 @@ func (h *CandidateHandler) GetCandidates(c *gin.Context) {
 func (h *CandidateHandler) AddCandidate(c *gin.Context) {
 	var newCandidate models.Candidate
 	if err := c.ShouldBindJSON(&newCandidate); err != nil {
-		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
+		response.JSONError(c, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
-    fmt.Println("New Candidate:", newCandidate) // Debugging line   
 	h.DB.Create(&newCandidate)
 	response.JSONCreated(c, gin.H{"candidate_id": newCandidate.ID}, "Kandidat dibuat")
 }

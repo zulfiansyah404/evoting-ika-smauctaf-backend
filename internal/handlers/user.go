@@ -28,12 +28,12 @@ func (h *UserHandler) Login(c *gin.Context) {
 
 	fmt.Println(input)
 	if err := c.ShouldBindJSON(&input); err != nil {
-		response.JSONError(c, http.StatusBadRequest, "Username dan password wajib", nil)
+		response.JSONError(c, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
 
 	var user models.User
-	if err := h.DB.Where("username = ?", input.Username).First(&user).Error; err != nil || !user.CheckPassword(input.PasswordHash) {
+	if err := h.DB.Where("email = ?", input.Email).First(&user).Error; err != nil || !user.CheckPassword(input.PasswordHash) {
 		response.JSONError(c, http.StatusUnauthorized, "Kredensial tidak valid", nil)
 		return
 	}

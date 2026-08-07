@@ -42,9 +42,9 @@ func InitDB() *gorm.DB {
 
 	// Seeding admin otomatis
 	var admin models.User
-	if err := db.Where("username = ?", "admin").First(&admin).Error; err != nil {
+	if err := db.Where("email = ?", "zulfiansyahbayupratama@gmail.com").First(&admin).Error; err != nil {
 		admin = models.User{
-			Username:     "admin",
+			Email:        "zulfiansyahbayupratama@gmail.com",
 			PasswordHash: "admin123",
 			Role:         "admin",
 		}
