@@ -22,9 +22,14 @@ func NewUserHandler(db *gorm.DB) *UserHandler {
 	return &UserHandler{DB: db}
 }
 
+type LoginInput struct {
+	Email    string `json:"email" binding:"required,email"`
+	Password string `json:"password" binding:"required"`
+}
+
 /* Function 1: Login */
 func (h *UserHandler) Login(c *gin.Context) {
-	var input models.User
+	var input LoginInput
 
 	fmt.Println(input)
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -33,7 +38,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 	}
 
 	var user models.User
-	if err := h.DB.Where("email = ?", input.Email).First(&user).Error; err != nil || !user.CheckPassword(input.PasswordHash) {
+	if err := h.DB.Where("email = ?", input.Email).First(&user).Error; err != nil || !user.CheckPassword(input.Password) {
 		response.JSONError(c, http.StatusUnauthorized, "Kredensial tidak valid", nil)
 		return
 	}

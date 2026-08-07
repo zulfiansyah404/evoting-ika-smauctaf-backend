@@ -13,13 +13,23 @@ type User struct {
 	Role         string `gorm:"default:'voter'" json:"role"`
 	Email		 string `gorm:"unique" json:"email" binding:"required"`
 	Number	 	 string `gorm:"unique" json:"number"`
-	IDBatch		 string `gorm:"not null" json:"id_batch"`
+	IDBatch		 *uint   `json:"id_batch"`
+	Batch		 *Batch   `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:IDBatch" json:"batch"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"deleted_at"`
 }
 
 func (u *User) BeforeCreate(tx *gorm.DB) (err error) {
+	// 1. Validasi relasi Batch berdasarkan Role
+	if u.Role != "admin" && (u.IDBatch == nil || *u.IDBatch == 0) {
+		return gorm.ErrInvalidData // Atau error custom kustom Anda
+	}
+	if u.Role == "admin" {
+		u.IDBatch = nil // Paksa set nil jika admin
+	}
+
+	// 2. Hash Password
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(u.PasswordHash), bcrypt.DefaultCost)
 	if err != nil {
 		return err

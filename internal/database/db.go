@@ -31,6 +31,7 @@ func InitDB() *gorm.DB {
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 
 	err = db.AutoMigrate(
+		&models.Batch{},
 		&models.User{},
 		&models.Election{},
 		&models.Candidate{},
@@ -42,10 +43,10 @@ func InitDB() *gorm.DB {
 
 	// Seeding admin otomatis
 	var admin models.User
-	if err := db.Where("email = ?", "zulfiansyahbayupratama@gmail.com").First(&admin).Error; err != nil {
+	if err := db.Where("email = ?", os.Getenv("EMAIL_ADMIN")).First(&admin).Error; err != nil {
 		admin = models.User{
-			Email:        "zulfiansyahbayupratama@gmail.com",
-			PasswordHash: "admin123",
+			Email:        os.Getenv("EMAIL_ADMIN"),
+			PasswordHash: os.Getenv("PASSWORD_ADMIN"),
 			Role:         "admin",
 		}
 		db.Create(&admin)
