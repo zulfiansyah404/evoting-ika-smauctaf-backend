@@ -1,9 +1,9 @@
 package main
 
 import (
-	"fmt"
 	"evoting-ika-smauctaf-backend/internal/database"
 	"evoting-ika-smauctaf-backend/internal/routes"
+	"fmt"
 )
 
 func main() {

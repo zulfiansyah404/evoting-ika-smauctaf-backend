@@ -14,6 +14,11 @@ type BatchHandler struct {
 	DB *gorm.DB
 }
 
+// Fungsi untuk validasi apakah batch antara "Deli Serdang" dan "Sukoharjo"
+func isValidBranch(branch string) bool {
+	return branch == "Deli Serdang" || branch == "Sukoharjo"
+}
+
 func NewBatchHandler(db *gorm.DB) *BatchHandler {
 	return &BatchHandler{DB: db}
 }
@@ -35,8 +40,55 @@ func (h *BatchHandler) AddBatch(c *gin.Context) {
 		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
 		return
 	}
-	h.DB.Create(&newBatch)
+
+	// Cek isi dari branch, hanya boleh "Deli Serdang" atau "Sukoharjo"
+	if !isValidBranch(newBatch.Branch) {
+		response.JSONError(c, http.StatusBadRequest, "Branch hanya boleh diisi 'Deli Serdang' atau 'Sukoharjo'", nil)
+		return
+	}
+
+	// Cek apakah batch dengan nama yang sama sudah ada
+	var existingBatch models.Batch
+	if err := h.DB.Where("name = ?", newBatch.Name).First(&existingBatch).Error; err == nil {
+		response.JSONError(c, http.StatusConflict, "Batch dengan nama yang sama sudah ada", nil)
+		return
+	}
+
+	if err := h.DB.Create(&newBatch).Error; err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat batch", nil)
+		return
+	}
 	response.JSONCreated(c, gin.H{"batch_id": newBatch.ID}, "Batch dibuat")
+}
+
+/* Function 2.5: Add Multiple Batches */
+func (h *BatchHandler) AddMultipleBatches(c *gin.Context) {
+	var newBatches []models.Batch
+	if err := c.ShouldBindJSON(&newBatches); err != nil {
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
+		return
+	}
+	
+	for _, newBatch := range newBatches {
+		// Cek isi dari branch, hanya boleh "Deli Serdang" atau "Sukoharjo"
+		if !isValidBranch(newBatch.Branch) {
+			response.JSONError(c, http.StatusBadRequest, "Branch hanya boleh diisi 'Deli Serdang' atau 'Sukoharjo'", nil)
+			return
+		}
+
+		// Cek apakah batch dengan nama yang sama sudah ada
+		var existingBatch models.Batch
+		if err := h.DB.Where("name = ?", newBatch.Name).First(&existingBatch).Error; err == nil {
+			response.JSONError(c, http.StatusConflict, "Batch dengan nama yang sama sudah ada", nil)
+			return
+		}
+		
+		if err := h.DB.Create(&newBatch).Error; err != nil {
+			response.JSONError(c, http.StatusInternalServerError, "Gagal membuat batch", nil)
+			return
+		}
+	}
+	response.JSONCreated(c, nil, "Batches dibuat")
 }
 
 /* Function 3: Update Batch */

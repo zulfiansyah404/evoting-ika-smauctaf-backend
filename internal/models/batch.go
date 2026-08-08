@@ -1,7 +1,6 @@
 package models
 
 import (
-	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -16,12 +15,4 @@ type Batch struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at"`
-}
-
-func (b *Batch) BeforeSave(tx *gorm.DB) (err error) {
-	// Validasi level aplikasi
-	if b.Branch != "Deli Serdang" && b.Branch != "Sukoharjo" {
-		return errors.New("invalid branch: Branch hanya boleh diisi 'Deli Serdang' atau 'Sukoharjo'")
-	}
-	return nil
 }

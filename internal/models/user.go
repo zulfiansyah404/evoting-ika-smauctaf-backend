@@ -8,16 +8,20 @@ import (
 )
 
 type User struct {
-	ID           uint   `gorm:"primaryKey" json:"id"`	
+	ID           uint   `gorm:"primaryKey" json:"id"`
 	PasswordHash string `gorm:"not null" json:"password" binding:"required"`
 	Role         string `gorm:"default:'voter'" json:"role"`
-	Email		 string `gorm:"unique" json:"email" binding:"required"`
-	Number	 	 string `gorm:"unique" json:"number"`
-	IDBatch		 *uint   `json:"id_batch"`
-	Batch		 *Batch   `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:IDBatch" json:"batch"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+	Name         string `gorm:"not null" json:"name" binding:"required"`
+	Email        string `gorm:"unique" json:"email" binding:"required"`
+	Number       string `gorm:"unique" json:"number"`
+	IDBatch      *uint  `json:"id_batch"`
+
+	Candidates []Candidate `gorm:"foreignKey:IDUser;references:ID" json:"candidates,omitempty"`
+
+	Batch     *Batch         `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:IDBatch" json:"batch"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at"`
 }
 
 func (u *User) BeforeCreate(tx *gorm.DB) (err error) {

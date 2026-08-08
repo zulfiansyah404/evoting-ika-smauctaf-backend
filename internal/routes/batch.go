@@ -9,8 +9,9 @@ import (
 // BatchRoutes mendaftarkan rute publik dan admin untuk entitas Batch
 func BatchRoutes(public *gin.RouterGroup, admin *gin.RouterGroup, h *handlers.BatchHandler) {
 	// Rute Admin
-	public.GET("/batches", h.GetBatches)
-	admin.POST("/batches", h.AddBatch)
-	admin.PUT("/batches/:id", h.UpdateBatch)
-	admin.DELETE("/batches/:id", h.DeleteBatch)
+	admin.GET("/batches", h.GetBatches)
+	admin.POST("/batch", h.AddBatch)
+	admin.POST("/batches", h.AddMultipleBatches)
+	admin.PUT("/batch/:id", h.UpdateBatch)
+	admin.DELETE("/batch/:id", h.DeleteBatch)
 }

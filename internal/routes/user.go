@@ -6,14 +6,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// UserRoutes mendaftarkan rute publik dan admin untuk entitas User
 func UserRoutes(public *gin.RouterGroup, admin *gin.RouterGroup, h *handlers.UserHandler) {
 	// Rute Publik
 	public.POST("/login", h.Login)
 
 	// Rute Admin
 	admin.GET("/users", h.GetUsers)
-	admin.POST("/users", h.AddUser)
-	admin.PUT("/users/:id", h.UpdateUser)
-	admin.DELETE("/users/:id", h.DeleteUser)
+	admin.POST("/user", h.AddUser)
+	admin.POST("/users", h.AddMultipleUsers)
+	admin.PUT("/user/:id", h.UpdateUser)
+	admin.DELETE("/user/:id", h.DeleteUser)
 }

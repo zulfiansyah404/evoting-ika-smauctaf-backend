@@ -35,8 +35,10 @@ func InitDB() *gorm.DB {
 		&models.User{},
 		&models.Election{},
 		&models.Candidate{},
+		&models.Ballot{},
+		&models.VoterLog{},
 	)
-	
+
 	if err != nil {
 		log.Printf("Peringatan Migrate: %v", err)
 	}
