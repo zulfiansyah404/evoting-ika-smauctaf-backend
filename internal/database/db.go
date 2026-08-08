@@ -43,6 +43,10 @@ func InitDB() *gorm.DB {
 		log.Printf("Peringatan Migrate: %v", err)
 	}
 
+	if err := seedBatchesIfEmpty(db); err != nil {
+		log.Printf("Peringatan seed batch: %v", err)
+	}
+
 	// Seeding admin otomatis
 	var admin models.User
 	if err := db.Where("email = ?", os.Getenv("EMAIL_ADMIN")).First(&admin).Error; err != nil {

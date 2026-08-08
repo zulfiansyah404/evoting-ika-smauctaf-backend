@@ -54,6 +54,13 @@ func (h *BatchHandler) AddBatch(c *gin.Context) {
 		return
 	}
 
+	// Cek apakah batch dengan nomor dan branch yang sama sudah ada
+	var existingBatchByNumberAndBranch models.Batch
+	if err := h.DB.Where("number = ? AND branch = ?", newBatch.Number, newBatch.Branch).First(&existingBatchByNumberAndBranch).Error; err == nil {
+		response.JSONError(c, http.StatusConflict, "Batch dengan nomor dan branch yang sama sudah ada", nil)
+		return
+	}
+
 	if err := h.DB.Create(&newBatch).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat batch", nil)
 		return

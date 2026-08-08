@@ -32,3 +32,6 @@ go.work.sum
 .vscode/
 
 graphify-out
+
+# local seed data
+seeds/*.local.json
