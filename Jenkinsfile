@@ -53,11 +53,10 @@ pipeline {
 
         stage('Deploy ke Server') {
             steps {
-                // 1. Salin binary baru secara atomic (menggunakan install) agar tidak terkena error 'Text file busy'
-                //    meskipun service pos-backend sedang berjalan aktif.
-                sh 'install -m 755 bin/api /opt/evoting-ika-smauctaf-backend/api'
+                // Tambahkan flag -D agar direktori dibuat otomatis jika belum ada
+                sh 'install -D -m 755 bin/api /opt/evoting-ika-smauctaf-backend/api'
                 
-                // 2. Restart systemd service untuk memuat binary yang baru
+                // Restart systemd service
                 sh 'sudo systemctl restart evoting-ika-smauctaf-backend.service'
             }
         }
