@@ -1,0 +1,522 @@
+{
+  "info": {
+    "name": "E-Voting IKA SMAUCTAF API",
+    "description": "Postman Collection untuk seluruh endpoint REST API E-Voting IKA SMAUCTAF",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080/api",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "voterToken",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@smauctaf.sch.id\",\n  \"password\": \"admin123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["login"]
+            }
+          }
+        },
+        {
+          "name": "Login (Voter)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"voter@smauctaf.sch.id\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["login"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Elections",
+      "item": [
+        {
+          "name": "Get Elections (Public)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/elections",
+              "host": ["{{baseUrl}}"],
+              "path": ["elections"]
+            }
+          }
+        },
+        {
+          "name": "Create Election (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Pemilihan Ketua Umum IKA SMAUCTAF 2026-2029\",\n  \"description\": \"Pemilihan raya ketua umum ikatan alumni periode 2026-2029.\",\n  \"start_time\": \"2026-09-01T08:00:00Z\",\n  \"end_time\": \"2026-09-01T17:00:00Z\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/elections",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "elections"]
+            }
+          }
+        },
+        {
+          "name": "Update Election (Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Pemilihan Ketua Umum IKA SMAUCTAF 2026-2029 (Revisi)\",\n  \"end_time\": \"2026-09-01T20:00:00Z\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/elections/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "elections", "1"]
+            }
+          }
+        },
+        {
+          "name": "Delete Election (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/elections/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "elections", "1"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Candidates",
+      "item": [
+        {
+          "name": "Get Candidates (Public)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/candidates",
+              "host": ["{{baseUrl}}"],
+              "path": ["candidates"]
+            }
+          }
+        },
+        {
+          "name": "Create Candidate (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_user\": 5,\n  \"id_election\": 1,\n  \"initials\": \"01\",\n  \"vision\": \"Mewujudkan IKA SMAUCTAF yang inklusif dan kolaboratif.\",\n  \"mission\": \"1. Membangun jejaring karier alumni.\\n2. Mentoring beasiswa adik kelas.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/candidates",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "candidates"]
+            }
+          }
+        },
+        {
+          "name": "Update Candidate (Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_user\": 5,\n  \"id_election\": 1,\n  \"initials\": \"01\",\n  \"vision\": \"Visi baru\",\n  \"mission\": \"Misi baru\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/candidates/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "candidates", "1"]
+            }
+          }
+        },
+        {
+          "name": "Delete Candidate (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/candidates/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "candidates", "1"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Batches",
+      "item": [
+        {
+          "name": "Get Batches (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/batches",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "batches"]
+            }
+          }
+        },
+        {
+          "name": "Create Batch (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Angkatan 5 Deli Serdang\",\n  \"number\": 5,\n  \"branch\": \"Deli Serdang\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/batch",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "batch"]
+            }
+          }
+        },
+        {
+          "name": "Create Multiple Batches (Bulk - Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"name\": \"Angkatan 6 Deli Serdang\",\n    \"number\": 6,\n    \"branch\": \"Deli Serdang\"\n  },\n  {\n    \"name\": \"Angkatan 7 Sukoharjo\",\n    \"number\": 7,\n    \"branch\": \"Sukoharjo\"\n  }\n]"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/batches",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "batches"]
+            }
+          }
+        },
+        {
+          "name": "Update Batch (Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Angkatan 5 Deli Serdang (Updated)\",\n  \"number\": 5,\n  \"branch\": \"Deli Serdang\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/batch/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "batch", "1"]
+            }
+          }
+        },
+        {
+          "name": "Delete Batch (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/batch/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "batch", "1"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Get Users (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "users"]
+            }
+          }
+        },
+        {
+          "name": "Create User (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Ahmad Fauzi\",\n  \"email\": \"ahmad@smauctaf.sch.id\",\n  \"password\": \"password123\",\n  \"id_batch\": 1,\n  \"number\": \"002/DS/2014\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/user",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "user"]
+            }
+          }
+        },
+        {
+          "name": "Create Multiple Users (Bulk - Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"name\": \"Alumni Satu\",\n    \"email\": \"alumni1@smauctaf.sch.id\",\n    \"password\": \"password123\",\n    \"id_batch\": 1,\n    \"number\": \"003/DS/2014\"\n  },\n  {\n    \"name\": \"Alumni Dua\",\n    \"email\": \"alumni2@smauctaf.sch.id\",\n    \"password\": \"password123\",\n    \"id_batch\": 1,\n    \"number\": \"004/DS/2014\"\n  }\n]"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "users"]
+            }
+          }
+        },
+        {
+          "name": "Update User (Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Ahmad Fauzi (Updated)\",\n  \"number\": \"002/DS/2014-REV\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/user/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "user", "1"]
+            }
+          }
+        },
+        {
+          "name": "Delete User (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/user/1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "user", "1"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ballots",
+      "item": [
+        {
+          "name": "Cast Ballot (Voter)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{voterToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"election_id\": 1,\n  \"candidate_id\": 2\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/ballots",
+              "host": ["{{baseUrl}}"],
+              "path": ["ballots"]
+            }
+          }
+        },
+        {
+          "name": "Get Ballots (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/ballots?election_id=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "ballots"],
+              "query": [
+                {
+                  "key": "election_id",
+                  "value": "1",
+                  "description": "Opsional: filter berdasarkan ID pemilihan"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
+
