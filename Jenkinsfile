@@ -54,7 +54,7 @@ pipeline {
         stage('Deploy ke Server') {
             steps {
                 // Tambahkan flag -D agar direktori dibuat otomatis jika belum ada
-                sh 'install -D -m 755 bin/api /opt/evoting-ika-smauctaf-backend/api'
+                sh 'sudo install -D -m 755 bin/api /opt/evoting-ika-smauctaf-backend/api'
                 
                 // Restart systemd service
                 sh 'sudo systemctl restart evoting-ika-smauctaf-backend.service'
