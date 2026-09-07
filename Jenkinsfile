@@ -42,34 +42,37 @@ pipeline {
             }
         }
 
-        stage('Build API Binary') {
+        stage('Build Binaries (API & Worker)') {
             steps {
-                // Kompilasi file binary dari entrypoint ./cmd/api
+                // Kompilasi file binary dari entrypoint ./cmd/api dan ./cmd/worker
                 // Flag -s -w untuk memangkas debug symbol sehingga ukuran binary lebih ringan & optimal
                 sh 'mkdir -p bin'
                 sh 'go build -ldflags="-s -w" -o bin/api ./cmd/api'
+                sh 'go build -ldflags="-s -w" -o bin/worker ./cmd/worker'
             }
         }
 
         stage('Deploy ke Server') {
             steps {
-                // Tambahkan flag -D agar direktori dibuat otomatis jika belum ada
+                // Salin dan install binary API serta Worker ke direktori deployment
                 sh 'sudo install -D -m 755 bin/api /opt/evoting-ika-smauctaf-backend/api'
+                sh 'sudo install -D -m 755 bin/worker /opt/evoting-ika-smauctaf-backend/worker'
                 
-                // Restart systemd service
+                // Restart kedua systemd service (API & Worker)
                 sh 'sudo systemctl restart evoting-ika-smauctaf-backend.service'
+                sh 'sudo systemctl restart evoting-ika-smauctaf-worker.service'
             }
         }
     }
     
     post {
         success {
-            echo '========================================='
-            echo ' SUCCESS: Build Backend Golang Berhasil! '
-            echo ' Binary output: bin/api                  '
-            echo '========================================='
+            echo '============================================='
+            echo ' SUCCESS: Build API & Worker Golang Berhasil! '
+            echo ' Binary output: bin/api, bin/worker          '
+            echo '============================================='
             // Simpan binary sebagai artifact build Jenkins
-            archiveArtifacts artifacts: 'bin/api', allowEmptyArchive: false
+            archiveArtifacts artifacts: 'bin/api,bin/worker', allowEmptyArchive: false
         }
         failure {
             echo '========================================='
