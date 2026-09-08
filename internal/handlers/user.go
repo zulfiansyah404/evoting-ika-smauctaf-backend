@@ -72,16 +72,26 @@ func (h *UserHandler) Login(c *gin.Context) {
 	}
 
 	var user models.User
-	if err := h.DB.Where("email = ? OR number = ?", identifier, identifier).First(&user).Error; err != nil || !user.CheckPassword(input.Password) {
+	if err := h.DB.Preload("Batch").Where("email = ? OR number = ?", identifier, identifier).First(&user).Error; err != nil || !user.CheckPassword(input.Password) {
 		response.JSONError(c, http.StatusUnauthorized, "Kredensial tidak valid", nil)
 		return
 	}
 
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+	claims := jwt.MapClaims{
 		"user_id": user.ID,
 		"role":    user.Role,
+		"name":    user.Name,
 		"exp":     time.Now().Add(time.Hour * 24).Unix(),
-	})
+	}
+
+	if user.Batch != nil {
+		claims["batch_id"] = user.Batch.ID
+		claims["batch_name"] = user.Batch.Name
+		claims["batch_number"] = user.Batch.Number
+		claims["batch_branch"] = user.Batch.Branch
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenString, _ := token.SignedString([]byte(os.Getenv("JWT_SECRET")))
 
 	response.JSONSuccess(c, gin.H{"token": tokenString}, "login successful")

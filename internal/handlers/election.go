@@ -83,6 +83,25 @@ func (h *ElectionHandler) AddElection(c *gin.Context) {
 		return
 	}
 
+	// Validasi Waktu Selesai > Waktu Mulai
+	if !input.EndTime.After(input.StartTime) {
+		response.JSONError(c, http.StatusBadRequest, "Waktu selesai pemilihan harus setelah waktu mulai", nil)
+		return
+	}
+
+	// Validasi Waktu Selesai tidak boleh di masa lalu
+	now := time.Now()
+	if input.EndTime.Before(now) {
+		response.JSONError(c, http.StatusBadRequest, "Waktu selesai pemilihan tidak boleh di masa lalu", nil)
+		return
+	}
+
+	// Validasi Waktu Mulai tidak boleh di masa lalu (dengan toleransi 5 menit untuk pengisian form)
+	if input.StartTime.Before(now.Add(-5 * time.Minute)) {
+		response.JSONError(c, http.StatusBadRequest, "Waktu mulai pemilihan tidak boleh di masa lalu", nil)
+		return
+	}
+
 	status := input.Status
 	if status == "" {
 		status = models.ElectionStatusInactive
@@ -121,6 +140,32 @@ func (h *ElectionHandler) UpdateElection(c *gin.Context) {
 	if err := c.ShouldBindJSON(&input); err != nil {
 		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: "+err.Error(), nil)
 		return
+	}
+
+	// Validasi Waktu Selesai > Waktu Mulai
+	if !input.EndTime.After(input.StartTime) {
+		response.JSONError(c, http.StatusBadRequest, "Waktu selesai pemilihan harus setelah waktu mulai", nil)
+		return
+	}
+
+	now := time.Now()
+
+	// Jika pemilihan masih berstatus inactive, waktu mulai & selesai tidak boleh di masa lalu
+	if election.Status == models.ElectionStatusInactive {
+		if input.EndTime.Before(now) {
+			response.JSONError(c, http.StatusBadRequest, "Waktu selesai pemilihan tidak boleh di masa lalu", nil)
+			return
+		}
+		if input.StartTime.Before(now.Add(-5 * time.Minute)) {
+			response.JSONError(c, http.StatusBadRequest, "Waktu mulai pemilihan tidak boleh di masa lalu", nil)
+			return
+		}
+	} else if election.Status == models.ElectionStatusActive {
+		// Jika aktif, waktu selesai tidak boleh di masa lalu kecuali status diubah jadi complete
+		if input.Status != models.ElectionStatusComplete && input.EndTime.Before(now) {
+			response.JSONError(c, http.StatusBadRequest, "Waktu selesai pemilihan yang aktif tidak boleh di masa lalu", nil)
+			return
+		}
 	}
 
 	// Validasi transisi status
@@ -191,9 +236,30 @@ func (h *ElectionHandler) CompleteElection(c *gin.Context) {
 /* Function 6: Delete Election */
 func (h *ElectionHandler) DeleteElection(c *gin.Context) {
 	id := c.Param("id")
-	if err := h.DB.Delete(&models.Election{}, id).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pemilihan", nil)
+
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		// 1. Hapus ballots terkait election ini
+		if err := tx.Where("election_id = ?", id).Delete(&models.Ballot{}).Error; err != nil {
+			return err
+		}
+		// 2. Hapus voter logs terkait election ini
+		if err := tx.Where("election_id = ?", id).Delete(&models.VoterLog{}).Error; err != nil {
+			return err
+		}
+		// 3. Hapus kandidat di election ini
+		if err := tx.Where("id_election = ?", id).Delete(&models.Candidate{}).Error; err != nil {
+			return err
+		}
+		// 4. Hapus election
+		if err := tx.Delete(&models.Election{}, id).Error; err != nil {
+			return err
+		}
+		return nil
+	})
+
+	if err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pemilihan: "+err.Error(), nil)
 		return
 	}
-	response.JSONSuccess(c, nil, "Pemilihan dihapus")
+	response.JSONSuccess(c, nil, "Pemilihan berhasil dihapus")
 }

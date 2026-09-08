@@ -59,7 +59,8 @@ func (h *CandidateHandler) GetCandidates(c *gin.Context) {
 		`).
 		Joins("left join elections on elections.id = candidates.id_election").
 		Joins("left join users on users.id = candidates.id_user").
-		Joins("left join batches on batches.id = users.id_batch")
+		Joins("left join batches on batches.id = users.id_batch").
+		Where("elections.deleted_at IS NULL")
 
 	// Filter berdasarkan ID Pemilihan
 	if electionID := c.Query("election_id"); electionID != "" {
@@ -150,9 +151,22 @@ func (h *CandidateHandler) UpdateCandidate(c *gin.Context) {
 /* Function 4: Delete Candidate */
 func (h *CandidateHandler) DeleteCandidate(c *gin.Context) {
 	id := c.Param("id")
-	if err := h.DB.Delete(&models.Candidate{}, id).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus kandidat", nil)
+
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		// 1. Hapus surat suara (ballots) terkait kandidat ini
+		if err := tx.Where("candidate_id = ?", id).Delete(&models.Ballot{}).Error; err != nil {
+			return err
+		}
+		// 2. Hapus kandidat
+		if err := tx.Delete(&models.Candidate{}, id).Error; err != nil {
+			return err
+		}
+		return nil
+	})
+
+	if err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus kandidat: "+err.Error(), nil)
 		return
 	}
-	response.JSONSuccess(c, nil, "Kandidat dihapus")
+	response.JSONSuccess(c, nil, "Kandidat berhasil dihapus")
 }
