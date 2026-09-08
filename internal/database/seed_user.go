@@ -20,7 +20,7 @@ func seedUsersIfEmpty(db *gorm.DB) error {
 	if count > 0 {
 		return nil
 	}
-	
+
 	seedJSON, err := loadUserSeedJSON()
 	if err != nil {
 		return err
@@ -28,7 +28,7 @@ func seedUsersIfEmpty(db *gorm.DB) error {
 	if strings.TrimSpace(seedJSON) == "" {
 		return nil
 	}
-	
+
 	var users []models.User
 	if err := json.Unmarshal([]byte(seedJSON), &users); err != nil {
 		return fmt.Errorf("format JSON seed user tidak valid: %w", err)
@@ -36,10 +36,12 @@ func seedUsersIfEmpty(db *gorm.DB) error {
 	if len(users) == 0 {
 		return nil
 	}
-	
+
 	for i := range users {
-		if strings.TrimSpace(users[i].Email) == "" {
-			return fmt.Errorf("user index %d memiliki email kosong", i)
+		hasEmail := users[i].Email != nil && strings.TrimSpace(*users[i].Email) != ""
+		hasNumber := users[i].Number != nil && strings.TrimSpace(*users[i].Number) != ""
+		if !hasEmail && !hasNumber {
+			return fmt.Errorf("user index %d harus memiliki minimal email atau nomor telepon", i)
 		}
 		if strings.TrimSpace(users[i].PasswordHash) == "" {
 			return fmt.Errorf("user index %d memiliki password kosong", i)
@@ -48,11 +50,11 @@ func seedUsersIfEmpty(db *gorm.DB) error {
 			return fmt.Errorf("user index %d memiliki role kosong", i)
 		}
 	}
-	
+
 	if err := db.Create(&users).Error; err != nil {
 		return err
 	}
-	
+
 	return nil
 }
 

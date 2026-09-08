@@ -53,14 +53,19 @@ func InitDB() *gorm.DB {
 
 	// Seeding admin otomatis
 	var admin models.User
-	if err := db.Where("email = ?", os.Getenv("EMAIL_ADMIN")).First(&admin).Error; err != nil {
+	adminEmail := os.Getenv("EMAIL_ADMIN")
+	if adminEmail == "" {
+		adminEmail = "admin@smauctaf.sch.id"
+	}
+	if err := db.Where("email = ?", adminEmail).First(&admin).Error; err != nil {
 		admin = models.User{
-			Email:        os.Getenv("EMAIL_ADMIN"),
+			Name:         "Administrator",
+			Email:        &adminEmail,
 			PasswordHash: os.Getenv("PASSWORD_ADMIN"),
 			Role:         "admin",
 		}
 		db.Create(&admin)
-		log.Println("Admin default dibuat (user: admin, pass: admin123)")
+		log.Println("Admin default dibuat")
 	}
 
 	return db

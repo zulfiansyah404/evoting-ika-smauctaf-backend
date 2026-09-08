@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -8,13 +9,13 @@ import (
 )
 
 type User struct {
-	ID           uint   `gorm:"primaryKey" json:"id"`
-	PasswordHash string `gorm:"not null" json:"password" binding:"required"`
-	Role         string `gorm:"default:'voter'" json:"role"`
-	Name         string `gorm:"not null" json:"name" binding:"required"`
-	Email        string `gorm:"unique" json:"email" binding:"required"`
-	Number       string `gorm:"unique" json:"number"`
-	IDBatch      *uint  `json:"id_batch"`
+	ID           uint    `gorm:"primaryKey" json:"id"`
+	PasswordHash string  `gorm:"not null" json:"password"`
+	Role         string  `gorm:"default:'voter'" json:"role"`
+	Name         string  `gorm:"not null" json:"name"`
+	Email        *string `gorm:"uniqueIndex" json:"email"`
+	Number       *string `gorm:"uniqueIndex" json:"number"`
+	IDBatch      *uint   `json:"id_batch"`
 
 	Candidates []Candidate `gorm:"foreignKey:IDUser;references:ID" json:"candidates,omitempty"`
 
@@ -24,21 +25,39 @@ type User struct {
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at"`
 }
 
+func (u *User) normalizeContacts() {
+	if u.Email != nil && strings.TrimSpace(*u.Email) == "" {
+		u.Email = nil
+	}
+	if u.Number != nil && strings.TrimSpace(*u.Number) == "" {
+		u.Number = nil
+	}
+}
+
+func (u *User) BeforeSave(tx *gorm.DB) (err error) {
+	u.normalizeContacts()
+	return nil
+}
+
 func (u *User) BeforeCreate(tx *gorm.DB) (err error) {
+	u.normalizeContacts()
+
 	// 1. Validasi relasi Batch berdasarkan Role
 	if u.Role != "admin" && (u.IDBatch == nil || *u.IDBatch == 0) {
-		return gorm.ErrInvalidData // Atau error custom kustom Anda
+		return gorm.ErrInvalidData
 	}
 	if u.Role == "admin" {
-		u.IDBatch = nil // Paksa set nil jika admin
+		u.IDBatch = nil
 	}
 
-	// 2. Hash Password
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(u.PasswordHash), bcrypt.DefaultCost)
-	if err != nil {
-		return err
+	// 2. Hash Password jika belum di-hash
+	if len(u.PasswordHash) > 0 && !strings.HasPrefix(u.PasswordHash, "$2a$") && !strings.HasPrefix(u.PasswordHash, "$2b$") {
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(u.PasswordHash), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		u.PasswordHash = string(hashedPassword)
 	}
-	u.PasswordHash = string(hashedPassword)
 	return nil
 }
 

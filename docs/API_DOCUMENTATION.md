@@ -126,9 +126,20 @@ Melakukan otentikasi akun pengguna (Admin maupun Voter) dan mengembalikan token 
 **Request Body:**
 | Field | Tipe | Wajib | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `email` | string | Ya | Email terdaftar (format email valid) |
+| `identifier` | string | Opsional* | Email terdaftar ATAU Nomor Telepon/HP terdaftar |
+| `email` | string | Opsional* | Email terdaftar (bila tidak menggunakan `identifier`) |
+| `number` | string | Opsional* | Nomor Telepon/HP terdaftar (bila tidak menggunakan `identifier`) |
 | `password` | string | Ya | Password akun pengguna |
 
+*\*Minimal salah satu dari `identifier`, `email`, atau `number` wajib disertakan.*
+
+```json
+{
+  "identifier": "081234567890",
+  "password": "password123"
+}
+```
+*atau:*
 ```json
 {
   "email": "alumni@smauctaf.sch.id",
@@ -590,18 +601,22 @@ Menambahkan satu akun pemilih / pengguna baru.
 | Field | Tipe | Wajib | Keterangan |
 | :--- | :--- | :--- | :--- |
 | `name` | string | Ya | Nama lengkap pengguna |
-| `email` | string | Ya | Email unik pengguna |
+| `email` | string | Opsional* | Email unik pengguna |
+| `number` | string | Opsional* | Nomor Telepon / HP unik pengguna |
 | `password` | string | Ya | Password awal (akan otomatis di-hash bcrypt) |
-| `id_batch` | uint | Ya | ID angkatan yang valid |
-| `number` | string | Ya | Nomor unik (contoh: NIS / No. Anggota) |
+| `id_batch` | uint | Ya (voter) | ID angkatan yang valid (opsional jika role admin) |
+| `role` | string | Opsional | Peran pengguna: `"voter"` (default) atau `"admin"` |
+
+*\*Minimal salah satu dari `email` atau `number` wajib diisi.*
 
 ```json
 {
   "name": "Ahmad Fauzi",
   "email": "ahmad@smauctaf.sch.id",
+  "number": "081234567890",
   "password": "password123",
   "id_batch": 1,
-  "number": "002/DS/2014"
+  "role": "voter"
 }
 ```
 

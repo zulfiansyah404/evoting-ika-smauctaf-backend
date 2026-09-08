@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"evoting-ika-smauctaf-backend/internal/models"
@@ -24,39 +25,54 @@ func NewUserHandler(db *gorm.DB) *UserHandler {
 }
 
 type LoginInput struct {
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required"`
+	Identifier string `json:"identifier"`
+	Email      string `json:"email"`
+	Number     string `json:"number"`
+	Password   string `json:"password" binding:"required"`
 }
 
 type UserInput struct {
-	Name     string `json:"name" binding:"required"`
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required"`
-	IDBatch  uint   `json:"id_batch" binding:"required"`
-	Number   string `json:"number" binding:"required"`
+	Name     string  `json:"name" binding:"required"`
+	Email    *string `json:"email"`
+	Password string  `json:"password" binding:"required"`
+	IDBatch  uint    `json:"id_batch"`
+	Number   *string `json:"number"`
+	Role     string  `json:"role"`
 }
 
 type UpdateUserInput struct {
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	IDBatch  *uint  `json:"id_batch"`
-	Number   string `json:"number"`
-	Role     string `json:"role"`
+	Name     string  `json:"name"`
+	Email    *string `json:"email"`
+	Password string  `json:"password"`
+	IDBatch  *uint   `json:"id_batch"`
+	Number   *string `json:"number"`
+	Role     string  `json:"role"`
 }
 
 /* Function 1: Login */
 func (h *UserHandler) Login(c *gin.Context) {
 	var input LoginInput
-
-	fmt.Println(input)
 	if err := c.ShouldBindJSON(&input); err != nil {
-		response.JSONError(c, http.StatusBadRequest, err.Error(), nil)
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: "+err.Error(), nil)
+		return
+	}
+
+	identifier := strings.TrimSpace(input.Identifier)
+	if identifier == "" {
+		if strings.TrimSpace(input.Email) != "" {
+			identifier = strings.TrimSpace(input.Email)
+		} else if strings.TrimSpace(input.Number) != "" {
+			identifier = strings.TrimSpace(input.Number)
+		}
+	}
+
+	if identifier == "" {
+		response.JSONError(c, http.StatusBadRequest, "Email atau nomor telepon harus diisi", nil)
 		return
 	}
 
 	var user models.User
-	if err := h.DB.Where("email = ?", input.Email).First(&user).Error; err != nil || !user.CheckPassword(input.Password) {
+	if err := h.DB.Where("email = ? OR number = ?", identifier, identifier).First(&user).Error; err != nil || !user.CheckPassword(input.Password) {
 		response.JSONError(c, http.StatusUnauthorized, "Kredensial tidak valid", nil)
 		return
 	}
@@ -75,40 +91,71 @@ func (h *UserHandler) Login(c *gin.Context) {
 func (h *UserHandler) AddUser(c *gin.Context) {
 	var input UserInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: "+err.Error(), nil)
 		return
 	}
 
-	// Cek apakah batch dengan ID yang diberikan ada
-	var batch models.Batch
-	if err := h.DB.First(&batch, input.IDBatch).Error; err != nil {
-		response.JSONError(c, http.StatusBadRequest, "Batch dengan ID yang diberikan tidak ditemukan", nil)
+	var emailPtr, numberPtr *string
+	if input.Email != nil && strings.TrimSpace(*input.Email) != "" {
+		clean := strings.TrimSpace(*input.Email)
+		emailPtr = &clean
+	}
+	if input.Number != nil && strings.TrimSpace(*input.Number) != "" {
+		clean := strings.TrimSpace(*input.Number)
+		numberPtr = &clean
+	}
+
+	if emailPtr == nil && numberPtr == nil {
+		response.JSONError(c, http.StatusBadRequest, "Minimal satu dari Email atau Nomor Telepon harus diisi", nil)
 		return
 	}
 
-	// Cek apakah email sudah ada
-	var existingUser models.User
-	if err := h.DB.Where("email = ?", input.Email).First(&existingUser).Error; err == nil {
-		response.JSONError(c, http.StatusConflict, "Email sudah digunakan", nil)
-		return
+	role := "voter"
+	if input.Role != "" {
+		role = input.Role
 	}
 
-	// Cek apakah nomor sudah ada
-	if err := h.DB.Where("number = ?", input.Number).First(&existingUser).Error; err == nil {
-		response.JSONError(c, http.StatusConflict, "Nomor sudah digunakan", nil)
-		return
+	var idBatchPtr *uint
+	if role != "admin" {
+		if input.IDBatch == 0 {
+			response.JSONError(c, http.StatusBadRequest, "ID Angkatan wajib diisi untuk voter", nil)
+			return
+		}
+		var batch models.Batch
+		if err := h.DB.First(&batch, input.IDBatch).Error; err != nil {
+			response.JSONError(c, http.StatusBadRequest, "Batch dengan ID yang diberikan tidak ditemukan", nil)
+			return
+		}
+		idBatchPtr = &input.IDBatch
+	}
+
+	if emailPtr != nil {
+		var existingUser models.User
+		if err := h.DB.Where("email = ?", *emailPtr).First(&existingUser).Error; err == nil {
+			response.JSONError(c, http.StatusConflict, fmt.Sprintf("Email %s sudah digunakan", *emailPtr), nil)
+			return
+		}
+	}
+
+	if numberPtr != nil {
+		var existingUser models.User
+		if err := h.DB.Where("number = ?", *numberPtr).First(&existingUser).Error; err == nil {
+			response.JSONError(c, http.StatusConflict, fmt.Sprintf("Nomor %s sudah digunakan", *numberPtr), nil)
+			return
+		}
 	}
 
 	user := models.User{
 		Name:         input.Name,
-		Email:        input.Email,
+		Email:        emailPtr,
+		Number:       numberPtr,
 		PasswordHash: input.Password,
-		IDBatch:      &input.IDBatch,
-		Number:       input.Number,
+		Role:         role,
+		IDBatch:      idBatchPtr,
 	}
 
 	if err := h.DB.Create(&user).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat user", nil)
+		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat user: "+err.Error(), nil)
 		return
 	}
 	response.JSONCreated(c, gin.H{"user_id": user.ID}, "User dibuat")
@@ -118,41 +165,72 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 	var inputs []UserInput
 	if err := c.ShouldBindJSON(&inputs); err != nil {
-		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: "+err.Error(), nil)
 		return
 	}
 
-	for _, input := range inputs {
-		// Cek apakah batch dengan ID yang diberikan ada
-		var batch models.Batch
-		if err := h.DB.First(&batch, input.IDBatch).Error; err != nil {
-			response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Batch dengan ID %d tidak ditemukan", input.IDBatch), nil)
+	for i, input := range inputs {
+		var emailPtr, numberPtr *string
+		if input.Email != nil && strings.TrimSpace(*input.Email) != "" {
+			clean := strings.TrimSpace(*input.Email)
+			emailPtr = &clean
+		}
+		if input.Number != nil && strings.TrimSpace(*input.Number) != "" {
+			clean := strings.TrimSpace(*input.Number)
+			numberPtr = &clean
+		}
+
+		if emailPtr == nil && numberPtr == nil {
+			response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: Minimal satu dari Email atau Nomor Telepon harus diisi", i+1), nil)
 			return
 		}
 
-		// Cek apakah email sudah ada
-		var existingUser models.User
-		if err := h.DB.Where("email = ?", input.Email).First(&existingUser).Error; err == nil {
-			response.JSONError(c, http.StatusConflict, fmt.Sprintf("Email %s sudah digunakan", input.Email), nil)
-			return
+		role := "voter"
+		if input.Role != "" {
+			role = input.Role
 		}
 
-		// Cek apakah nomor sudah ada
-		if err := h.DB.Where("number = ?", input.Number).First(&existingUser).Error; err == nil {
-			response.JSONError(c, http.StatusConflict, fmt.Sprintf("Nomor %s sudah digunakan", input.Number), nil)
-			return
+		var idBatchPtr *uint
+		if role != "admin" {
+			if input.IDBatch == 0 {
+				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: ID Angkatan wajib diisi untuk voter", i+1), nil)
+				return
+			}
+			var batch models.Batch
+			if err := h.DB.First(&batch, input.IDBatch).Error; err != nil {
+				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: Batch dengan ID %d tidak ditemukan", i+1, input.IDBatch), nil)
+				return
+			}
+			idBatchPtr = &input.IDBatch
+		}
+
+		if emailPtr != nil {
+			var existingUser models.User
+			if err := h.DB.Where("email = ?", *emailPtr).First(&existingUser).Error; err == nil {
+				response.JSONError(c, http.StatusConflict, fmt.Sprintf("Email %s sudah digunakan", *emailPtr), nil)
+				return
+			}
+		}
+
+		if numberPtr != nil {
+			var existingUser models.User
+			if err := h.DB.Where("number = ?", *numberPtr).First(&existingUser).Error; err == nil {
+				response.JSONError(c, http.StatusConflict, fmt.Sprintf("Nomor %s sudah digunakan", *numberPtr), nil)
+				return
+			}
 		}
 
 		user := models.User{
 			Name:         input.Name,
-			Email:        input.Email,
+			Email:        emailPtr,
+			Number:       numberPtr,
 			PasswordHash: input.Password,
-			IDBatch:      &input.IDBatch,
-			Number:       input.Number,
+			Role:         role,
+			IDBatch:      idBatchPtr,
 		}
 
 		if err := h.DB.Create(&user).Error; err != nil {
-			response.JSONError(c, http.StatusInternalServerError, "Gagal membuat user", nil)
+			response.JSONError(c, http.StatusInternalServerError, "Gagal membuat user: "+err.Error(), nil)
 			return
 		}
 	}
@@ -223,23 +301,38 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 	}
 
 	// Cek jika email diganti dan bentrok dengan user lain
-	if input.Email != "" && input.Email != user.Email {
-		var existing models.User
-		if err := h.DB.Where("email = ? AND id != ?", input.Email, user.ID).First(&existing).Error; err == nil {
-			response.JSONError(c, http.StatusConflict, "Email sudah digunakan", nil)
-			return
+	if input.Email != nil {
+		clean := strings.TrimSpace(*input.Email)
+		if clean != "" {
+			var existing models.User
+			if err := h.DB.Where("email = ? AND id != ?", clean, user.ID).First(&existing).Error; err == nil {
+				response.JSONError(c, http.StatusConflict, "Email sudah digunakan", nil)
+				return
+			}
+			user.Email = &clean
+		} else {
+			user.Email = nil
 		}
-		user.Email = input.Email
 	}
 
 	// Cek jika nomor diganti dan bentrok dengan user lain
-	if input.Number != "" && input.Number != user.Number {
-		var existing models.User
-		if err := h.DB.Where("number = ? AND id != ?", input.Number, user.ID).First(&existing).Error; err == nil {
-			response.JSONError(c, http.StatusConflict, "Nomor sudah digunakan", nil)
-			return
+	if input.Number != nil {
+		clean := strings.TrimSpace(*input.Number)
+		if clean != "" {
+			var existing models.User
+			if err := h.DB.Where("number = ? AND id != ?", clean, user.ID).First(&existing).Error; err == nil {
+				response.JSONError(c, http.StatusConflict, "Nomor sudah digunakan", nil)
+				return
+			}
+			user.Number = &clean
+		} else {
+			user.Number = nil
 		}
-		user.Number = input.Number
+	}
+
+	if user.Email == nil && user.Number == nil {
+		response.JSONError(c, http.StatusBadRequest, "User harus memiliki minimal email atau nomor telepon", nil)
+		return
 	}
 
 	if input.Name != "" {
@@ -252,7 +345,6 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		if *input.IDBatch == 0 || user.Role == "admin" {
 			user.IDBatch = nil
 		} else {
-			// Cek validitas batch
 			var batch models.Batch
 			if err := h.DB.First(&batch, *input.IDBatch).Error; err != nil {
 				response.JSONError(c, http.StatusBadRequest, "Angkatan tidak ditemukan", nil)
@@ -271,7 +363,7 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 	}
 
 	if err := h.DB.Save(&user).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui user", nil)
+		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui user: "+err.Error(), nil)
 		return
 	}
 	response.JSONSuccess(c, nil, "User diperbarui")
