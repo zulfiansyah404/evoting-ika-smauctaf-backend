@@ -3,7 +3,7 @@ package handlers
 import (
 	"evoting-ika-smauctaf-backend/internal/models"
 	"evoting-ika-smauctaf-backend/internal/response"
-	
+
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -26,7 +26,21 @@ func NewBatchHandler(db *gorm.DB) *BatchHandler {
 /* Function 1: Get All Batches */
 func (h *BatchHandler) GetBatches(c *gin.Context) {
 	var batches []models.Batch
-	if err := h.DB.Find(&batches).Error; err != nil {
+	query := h.DB.Model(&models.Batch{})
+
+	if branch := c.Query("branch"); branch != "" {
+		query = query.Where("branch ILIKE ?", "%"+branch+"%")
+	}
+
+	if search := c.Query("search"); search != "" {
+		term := "%" + search + "%"
+		query = query.Where("name ILIKE ? OR CAST(number AS TEXT) ILIKE ? OR branch ILIKE ?", term, term, term)
+	} else if q := c.Query("q"); q != "" {
+		term := "%" + q + "%"
+		query = query.Where("name ILIKE ? OR CAST(number AS TEXT) ILIKE ? OR branch ILIKE ?", term, term, term)
+	}
+
+	if err := query.Order("number ASC").Find(&batches).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil batch", nil)
 		return
 	}
@@ -75,7 +89,7 @@ func (h *BatchHandler) AddMultipleBatches(c *gin.Context) {
 		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
 		return
 	}
-	
+
 	for _, newBatch := range newBatches {
 		// Cek isi dari branch, hanya boleh "Deli Serdang" atau "Sukoharjo"
 		if !isValidBranch(newBatch.Branch) {
@@ -89,7 +103,7 @@ func (h *BatchHandler) AddMultipleBatches(c *gin.Context) {
 			response.JSONError(c, http.StatusConflict, "Batch dengan nama yang sama sudah ada", nil)
 			return
 		}
-		
+
 		if err := h.DB.Create(&newBatch).Error; err != nil {
 			response.JSONError(c, http.StatusInternalServerError, "Gagal membuat batch", nil)
 			return
@@ -106,7 +120,7 @@ func (h *BatchHandler) UpdateBatch(c *gin.Context) {
 		response.JSONError(c, http.StatusNotFound, "Batch tidak ditemukan", nil)
 		return
 	}
-	
+
 	if err := c.ShouldBindJSON(&batch); err != nil {
 		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
 		return

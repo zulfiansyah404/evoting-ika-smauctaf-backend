@@ -21,14 +21,16 @@ func NewCandidateHandler(db *gorm.DB) *CandidateHandler {
 
 type CandidateInput struct {
 	IDUser     uint   `json:"id_user" binding:"required"`
-	Vision   string `json:"vision" binding:"required"`
-	Mission  string `json:"mission" binding:"required"`
-	Initials string `json:"initials" binding:"required"`
+	Vision     string `json:"vision" binding:"required"`
+	Mission    string `json:"mission" binding:"required"`
+	Initials   string `json:"initials" binding:"required"`
 	IDElection uint   `json:"id_election" binding:"required"`
 }
 
 type CandidateResponse struct {
 	ID           uint   `json:"id"`
+	IDUser       uint   `json:"id_user"`
+	IDElection   uint   `json:"id_election"`
 	Initials     string `json:"initials"`
 	UserName     string `json:"user_name"`
 	BatchName    string `json:"batch_name"`
@@ -38,28 +40,54 @@ type CandidateResponse struct {
 	ElectionName string `json:"election_name"`
 }
 
-
 /* Function 1: Get All Candidates */
 func (h *CandidateHandler) GetCandidates(c *gin.Context) {
 	var responses []CandidateResponse
 
-	// Melakukan query dengan memilih kolom spesifik dan menggunakan JOIN
-	err := h.DB.Model(&models.Candidate{}).
+	query := h.DB.Model(&models.Candidate{}).
 		Select(`
-			users.name as user_name, 
-			batches.number as batch_number,
-			batches.name as batch_name,
-			candidates.id, 
+			candidates.id,
+			candidates.id_user,
+			candidates.id_election,
 			candidates.initials, 
 			candidates.vision, 
 			candidates.mission, 
+			users.name as user_name, 
+			batches.number as batch_number,
+			batches.name as batch_name,
 			elections.name as election_name
 		`).
 		Joins("left join elections on elections.id = candidates.id_election").
 		Joins("left join users on users.id = candidates.id_user").
-		Joins("left join batches on batches.id = users.id_batch").
-		Scan(&responses).Error
+		Joins("left join batches on batches.id = users.id_batch")
 
+	// Filter berdasarkan ID Pemilihan
+	if electionID := c.Query("election_id"); electionID != "" {
+		query = query.Where("candidates.id_election = ?", electionID)
+	} else if electionID := c.Query("id_election"); electionID != "" {
+		query = query.Where("candidates.id_election = ?", electionID)
+	}
+
+	// Filter berdasarkan ID Angkatan
+	if batchID := c.Query("batch_id"); batchID != "" {
+		query = query.Where("users.id_batch = ?", batchID)
+	}
+
+	// Filter berdasarkan Nama Angkatan
+	if batchName := c.Query("batch_name"); batchName != "" {
+		query = query.Where("batches.name ILIKE ?", "%"+batchName+"%")
+	}
+
+	// Filter pencarian (Nama Kandidat / Inisial / Visi / Misi)
+	if search := c.Query("search"); search != "" {
+		term := "%" + search + "%"
+		query = query.Where("users.name ILIKE ? OR candidates.initials ILIKE ? OR candidates.vision ILIKE ?", term, term, term)
+	} else if q := c.Query("q"); q != "" {
+		term := "%" + q + "%"
+		query = query.Where("users.name ILIKE ? OR candidates.initials ILIKE ? OR candidates.vision ILIKE ?", term, term, term)
+	}
+
+	err := query.Order("candidates.id ASC").Scan(&responses).Error
 	if err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil data kandidat", nil)
 		return
@@ -69,21 +97,21 @@ func (h *CandidateHandler) GetCandidates(c *gin.Context) {
 }
 
 /* Function 2: Add Candidate */
-func (h *CandidateHandler) AddCandidate(c *gin.Context) { 
+func (h *CandidateHandler) AddCandidate(c *gin.Context) {
 	var input CandidateInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
 		return
 	}
-	
+
 	candidate := models.Candidate{
 		IDUser:     input.IDUser,
-		Vision:   input.Vision,
-		Mission:  input.Mission,
-		Initials: input.Initials,
+		Vision:     input.Vision,
+		Mission:    input.Mission,
+		Initials:   input.Initials,
 		IDElection: input.IDElection,
 	}
-	
+
 	if err := h.DB.Create(&candidate).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat kandidat", nil)
 		return
@@ -99,7 +127,7 @@ func (h *CandidateHandler) UpdateCandidate(c *gin.Context) {
 		response.JSONError(c, http.StatusNotFound, "Kandidat tidak ditemukan", nil)
 		return
 	}
-	
+
 	var input CandidateInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
@@ -111,7 +139,7 @@ func (h *CandidateHandler) UpdateCandidate(c *gin.Context) {
 	candidate.Mission = input.Mission
 	candidate.Initials = input.Initials
 	candidate.IDElection = input.IDElection
-	
+
 	if err := h.DB.Save(&candidate).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui kandidat", nil)
 		return

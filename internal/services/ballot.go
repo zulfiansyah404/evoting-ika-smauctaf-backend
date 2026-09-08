@@ -69,12 +69,19 @@ func (s *BallotService) CastVote(ctx context.Context, userID, electionID, candid
 		return "", err
 	}
 
+	if election.Status != models.ElectionStatusActive {
+		if election.Status == models.ElectionStatusComplete {
+			return "", errors.New("pemilihan telah selesai dan ditutup")
+		}
+		return "", errors.New("pemilihan tidak aktif")
+	}
+
 	now := time.Now().UTC()
 	if now.Before(election.StartTime.UTC()) {
 		return "", errors.New("pemilihan belum dimulai")
 	}
 	if now.After(election.EndTime.UTC()) {
-		return "", errors.New("pemilihan sudah berakhir")
+		return "", errors.New("batas waktu pemilihan telah berakhir")
 	}
 
 	var existingLog models.VoterLog
@@ -186,7 +193,7 @@ func (s *BallotService) ProcessJob(ctx context.Context, job BallotJob) error {
 		if err := tx.First(&election, job.ElectionID).Error; err != nil {
 			return err
 		}
-		if time.Now().UTC().Before(election.StartTime.UTC()) || time.Now().UTC().After(election.EndTime.UTC()) {
+		if job.CreatedAt.Before(election.StartTime.UTC()) || job.CreatedAt.After(election.EndTime.UTC()) {
 			return errors.New("pemilihan di luar jadwal")
 		}
 
@@ -227,7 +234,7 @@ func GenerateReceiptCode() (string, error) {
 // SignBallotJob menghasilkan HMAC-SHA256 tanpa melibatkan userID
 func SignBallotJob(electionID, candidateID, batchID uint, receiptCode string) string {
 	secret := os.Getenv("BALLOT_SECRET")
-	
+
 	payload := fmt.Sprintf("%d:%d:%d:%s", electionID, candidateID, batchID, receiptCode)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(payload))

@@ -78,6 +78,18 @@ func (h *BallotHandler) GetBallots(c *gin.Context) {
 		}
 	}
 
+	if candidateID := c.Query("candidate_id"); candidateID != "" {
+		if parsedCandidateID, err := strconv.ParseUint(candidateID, 10, 64); err == nil {
+			query = query.Where("candidate_id = ?", parsedCandidateID)
+		}
+	}
+
+	if batchID := c.Query("batch_id"); batchID != "" {
+		if parsedBatchID, err := strconv.ParseUint(batchID, 10, 64); err == nil {
+			query = query.Where("batch_id = ?", parsedBatchID)
+		}
+	}
+
 	if err := query.Find(&ballots).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil ballot", nil)
 		return

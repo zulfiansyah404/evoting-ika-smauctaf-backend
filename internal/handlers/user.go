@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -28,11 +29,20 @@ type LoginInput struct {
 }
 
 type UserInput struct {
-	Name	 string `json:"name" binding:"required"`
+	Name     string `json:"name" binding:"required"`
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required"`
-	IDBatch  uint  `json:"id_batch" binding:"required"`
+	IDBatch  uint   `json:"id_batch" binding:"required"`
 	Number   string `json:"number" binding:"required"`
+}
+
+type UpdateUserInput struct {
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	IDBatch  *uint  `json:"id_batch"`
+	Number   string `json:"number"`
+	Role     string `json:"role"`
 }
 
 /* Function 1: Login */
@@ -152,7 +162,36 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 /* Function 3: Get Users */
 func (h *UserHandler) GetUsers(c *gin.Context) {
 	var users []models.User
-	if err := h.DB.Find(&users).Error; err != nil {
+	query := h.DB.Model(&models.User{}).Preload("Batch")
+
+	// Filter berdasarkan role (voter/admin)
+	if role := c.Query("role"); role != "" {
+		query = query.Where("users.role = ?", role)
+	}
+
+	// Filter berdasarkan ID Angkatan
+	if batchID := c.Query("id_batch"); batchID != "" {
+		query = query.Where("users.id_batch = ?", batchID)
+	} else if batchID := c.Query("batch_id"); batchID != "" {
+		query = query.Where("users.id_batch = ?", batchID)
+	}
+
+	// Filter berdasarkan Nama Angkatan
+	if batchName := c.Query("batch_name"); batchName != "" {
+		query = query.Joins("LEFT JOIN batches ON batches.id = users.id_batch").
+			Where("batches.name ILIKE ?", "%"+batchName+"%")
+	}
+
+	// Filter pencarian umum (Nama / Email / Nomor HP)
+	if search := c.Query("search"); search != "" {
+		term := "%" + search + "%"
+		query = query.Where("users.name ILIKE ? OR users.email ILIKE ? OR users.number ILIKE ?", term, term, term)
+	} else if q := c.Query("q"); q != "" {
+		term := "%" + q + "%"
+		query = query.Where("users.name ILIKE ? OR users.email ILIKE ? OR users.number ILIKE ?", term, term, term)
+	}
+
+	if err := query.Order("users.id ASC").Find(&users).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil data user", nil)
 		return
 	}
@@ -177,13 +216,64 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
-	var input models.User
+	var input UpdateUserInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: "+err.Error(), nil)
 		return
 	}
 
-	h.DB.Model(&user).Updates(input)
+	// Cek jika email diganti dan bentrok dengan user lain
+	if input.Email != "" && input.Email != user.Email {
+		var existing models.User
+		if err := h.DB.Where("email = ? AND id != ?", input.Email, user.ID).First(&existing).Error; err == nil {
+			response.JSONError(c, http.StatusConflict, "Email sudah digunakan", nil)
+			return
+		}
+		user.Email = input.Email
+	}
+
+	// Cek jika nomor diganti dan bentrok dengan user lain
+	if input.Number != "" && input.Number != user.Number {
+		var existing models.User
+		if err := h.DB.Where("number = ? AND id != ?", input.Number, user.ID).First(&existing).Error; err == nil {
+			response.JSONError(c, http.StatusConflict, "Nomor sudah digunakan", nil)
+			return
+		}
+		user.Number = input.Number
+	}
+
+	if input.Name != "" {
+		user.Name = input.Name
+	}
+	if input.Role != "" {
+		user.Role = input.Role
+	}
+	if input.IDBatch != nil {
+		if *input.IDBatch == 0 || user.Role == "admin" {
+			user.IDBatch = nil
+		} else {
+			// Cek validitas batch
+			var batch models.Batch
+			if err := h.DB.First(&batch, *input.IDBatch).Error; err != nil {
+				response.JSONError(c, http.StatusBadRequest, "Angkatan tidak ditemukan", nil)
+				return
+			}
+			user.IDBatch = input.IDBatch
+		}
+	}
+	if input.Password != "" {
+		hashed, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+		if err != nil {
+			response.JSONError(c, http.StatusInternalServerError, "Gagal mengenkripsi kata sandi", nil)
+			return
+		}
+		user.PasswordHash = string(hashed)
+	}
+
+	if err := h.DB.Save(&user).Error; err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui user", nil)
+		return
+	}
 	response.JSONSuccess(c, nil, "User diperbarui")
 }
 

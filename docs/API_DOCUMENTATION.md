@@ -547,8 +547,14 @@ Menghapus angkatan berdasarkan ID.
 
 #### `GET /api/admin/users`
 Mengambil daftar seluruh pengguna terdaftar.
+Mengambil daftar pengguna terdaftar dengan dukungan penyaringan (*filter*).
 
 - **Akses:** Admin (`Bearer <TOKEN>`)
+- **Query Parameters (Opsional):**
+  - `batch_name`: Filter berdasarkan nama angkatan (contoh: `?batch_name=Asteroid`)
+  - `id_batch` / `batch_id`: Filter berdasarkan ID angkatan (contoh: `?id_batch=9`)
+  - `role`: Filter berdasarkan peran pengguna: `voter` atau `admin` (contoh: `?role=voter`)
+  - `search` / `q`: Pencarian kata kunci pada nama, email, atau nomor HP/NIS (contoh: `?search=budi`)
 
 **Response Success (200 OK):**
 ```json
