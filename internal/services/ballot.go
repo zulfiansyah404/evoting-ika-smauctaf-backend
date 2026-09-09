@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	mrand "math/rand"
 	"os"
 	"strings"
 	"time"
@@ -24,12 +25,11 @@ const BallotQueueKey = "ballot:queue"
 
 // BallotJob merepresentasikan payload suara di Redis tanpa menyertakan identitas voter
 type BallotJob struct {
-	ElectionID  uint      `json:"election_id"`
-	CandidateID uint      `json:"candidate_id"`
-	BatchID     uint      `json:"batch_id"`
-	ReceiptCode string    `json:"receipt_code"`
-	Signature   string    `json:"signature"`
-	CreatedAt   time.Time `json:"created_at"`
+	ElectionID  uint   `json:"election_id"`
+	CandidateID uint   `json:"candidate_id"`
+	BatchID     uint   `json:"batch_id"`
+	ReceiptCode string `json:"receipt_code"`
+	Signature   string `json:"signature"`
 }
 
 type BallotService struct {
@@ -100,16 +100,19 @@ func (s *BallotService) CastVote(ctx context.Context, userID, electionID, candid
 		return "", err
 	}
 
+	// Hash receipt code untuk disimpan agar admin tidak bisa melacak
+	hash := sha256.Sum256([]byte(receiptCode))
+	hashedReceiptCode := hex.EncodeToString(hash[:])
+
 	// Solusi 1: Signature anonim tanpa melibatkan userID
-	signature := SignBallotJob(electionID, candidateID, *user.IDBatch, receiptCode)
+	signature := SignBallotJob(electionID, candidateID, *user.IDBatch, hashedReceiptCode)
 
 	job := BallotJob{
 		ElectionID:  electionID,
 		CandidateID: candidateID,
 		BatchID:     *user.IDBatch,
-		ReceiptCode: receiptCode,
+		ReceiptCode: hashedReceiptCode,
 		Signature:   signature,
-		CreatedAt:   time.Now().UTC(),
 	}
 
 	// Solusi 3: Catat hak suara voter secara langsung di VoterLog
@@ -133,6 +136,11 @@ func (s *BallotService) CastVote(ctx context.Context, userID, electionID, candid
 		return "", fmt.Errorf("gagal mengirim ballot ke antrean: %w", err)
 	}
 
+	// Real-time stat counter (buffered for graphs)
+	statsKey := fmt.Sprintf("election:%d:stats", electionID)
+	candField := fmt.Sprintf("candidate:%d", candidateID)
+	s.Redis.HIncrBy(ctx, statsKey, candField, 1)
+
 	return receiptCode, nil
 }
 
@@ -153,37 +161,49 @@ func (s *BallotService) RunWorker(ctx context.Context) error {
 		default:
 		}
 
-		result, err := s.Redis.BLPop(ctx, 5*time.Second, BallotQueueKey).Result()
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return err
+		var jobs []BallotJob
+		// Kumpulkan hingga 50 ballot atau tunggu maksimal 10 detik
+		for i := 0; i < 50; i++ {
+			result, err := s.Redis.BLPop(ctx, 10*time.Second, BallotQueueKey).Result()
+			if err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
+				if errors.Is(err, redis.Nil) {
+					break // Timeout tercapai, proses yang sudah terkumpul
+				}
+				log.Printf("ballot worker redis error: %v", err)
+				break
 			}
-			if errors.Is(err, redis.Nil) {
+			if len(result) < 2 {
 				continue
 			}
-			log.Printf("ballot worker redis error: %v", err)
-			continue
-		}
-		if len(result) < 2 {
-			continue
-		}
 
-		var job BallotJob
-		if err := json.Unmarshal([]byte(result[1]), &job); err != nil {
-			log.Printf("ballot worker invalid payload: %v", err)
-			continue
+			var job BallotJob
+			if err := json.Unmarshal([]byte(result[1]), &job); err != nil {
+				log.Printf("ballot worker invalid payload: %v", err)
+				continue
+			}
+			jobs = append(jobs, job)
 		}
 
-		// Solusi 3: Jitter acak untuk memutus korelasi waktu pencatatan
-		jitterMs := getRandomJitter(50, 250)
-		time.Sleep(time.Duration(jitterMs) * time.Millisecond)
-
-		if err := s.ProcessJob(ctx, job); err != nil {
-			log.Printf("ballot worker failed processing receipt %s: %v", job.ReceiptCode, err)
+		if len(jobs) == 0 {
 			continue
 		}
 
-		log.Printf("ballot persisted successfully for receipt %s", job.ReceiptCode)
+		// Acak urutan (Shuffle) seluruh job di batch ini
+		mrand.Shuffle(len(jobs), func(i, j int) {
+			jobs[i], jobs[j] = jobs[j], jobs[i]
+		})
+
+		// Proses job yang sudah diacak
+		for _, job := range jobs {
+			if err := s.ProcessJob(ctx, job); err != nil {
+				log.Printf("ballot worker failed processing receipt %s: %v", job.ReceiptCode, err)
+				continue
+			}
+			log.Printf("ballot persisted successfully for receipt %s", job.ReceiptCode)
+		}
 	}
 }
 
@@ -192,9 +212,6 @@ func (s *BallotService) ProcessJob(ctx context.Context, job BallotJob) error {
 		var election models.Election
 		if err := tx.First(&election, job.ElectionID).Error; err != nil {
 			return err
-		}
-		if job.CreatedAt.Before(election.StartTime.UTC()) || job.CreatedAt.After(election.EndTime.UTC()) {
-			return errors.New("pemilihan di luar jadwal")
 		}
 
 		var candidate models.Candidate
@@ -239,15 +256,4 @@ func SignBallotJob(electionID, candidateID, batchID uint, receiptCode string) st
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(payload))
 	return hex.EncodeToString(mac.Sum(nil))
-}
-
-func getRandomJitter(minMs, maxMs int) int {
-	if maxMs <= minMs {
-		return minMs
-	}
-	b := make([]byte, 1)
-	if _, err := rand.Read(b); err != nil {
-		return minMs
-	}
-	return minMs + int(b[0])%(maxMs-minMs+1)
 }

@@ -70,7 +70,7 @@ func (h *BallotHandler) CastBallot(c *gin.Context) {
 
 func (h *BallotHandler) GetBallots(c *gin.Context) {
 	var ballots []models.Ballot
-	query := h.DB.Preload("Election").Preload("Candidate").Preload("Batch").Order("created_at DESC")
+	query := h.DB.Preload("Election").Preload("Candidate").Preload("Batch")
 
 	if electionID := c.Query("election_id"); electionID != "" {
 		if parsedElectionID, err := strconv.ParseUint(electionID, 10, 64); err == nil {
@@ -96,4 +96,31 @@ func (h *BallotHandler) GetBallots(c *gin.Context) {
 	}
 
 	response.JSONSuccess(c, ballots, "")
+}
+
+func (h *BallotHandler) GetResults(c *gin.Context) {
+	electionID := c.Param("election_id")
+	if electionID == "" {
+		response.JSONError(c, http.StatusBadRequest, "election_id diperlukan", nil)
+		return
+	}
+
+	statsKey := "election:" + electionID + ":stats"
+	results, err := h.Redis.HGetAll(c.Request.Context(), statsKey).Result()
+	if err != nil && err != redis.Nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil statistik", nil)
+		return
+	}
+
+	// Parsing keys "candidate:X" -> count
+	parsedResults := make(map[string]int)
+	for k, v := range results {
+		if strings.HasPrefix(k, "candidate:") {
+			candidateIDStr := strings.TrimPrefix(k, "candidate:")
+			count, _ := strconv.Atoi(v)
+			parsedResults[candidateIDStr] = count
+		}
+	}
+
+	response.JSONSuccess(c, parsedResults, "Statistik real-time")
 }

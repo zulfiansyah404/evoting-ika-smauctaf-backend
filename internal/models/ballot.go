@@ -2,26 +2,42 @@ package models
 
 import (
 	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type Ballot struct {
-	ID          uint      `gorm:"primaryKey" json:"id"`
+	ID          string    `gorm:"primaryKey;type:uuid" json:"id"`
 	ElectionID  uint      `gorm:"not null" json:"election_id"`
 	Election    Election  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:ElectionID;references:ID" json:"election"`
 	CandidateID uint      `gorm:"not null" json:"candidate_id"`
 	Candidate   Candidate `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:CandidateID;references:ID" json:"candidate"`
 	BatchID     uint      `gorm:"not null" json:"batch_id"`
 	Batch       Batch     `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:BatchID;references:ID" json:"batch"`
-	ReceiptCode string    `gorm:"unique;not null;type:varchar(50)" json:"receipt_code"`
+	ReceiptCode string    `gorm:"unique;not null;type:varchar(255)" json:"receipt_code"`
 	Signature   string    `gorm:"not null" json:"signature"`
-	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (b *Ballot) BeforeCreate(tx *gorm.DB) (err error) {
+	if b.ID == "" {
+		b.ID = uuid.NewString()
+	}
+	return
 }
 
 type VoterLog struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
+	ID         string    `gorm:"primaryKey;type:uuid" json:"id"`
 	UserID     uint      `gorm:"uniqueIndex:idx_user_election;not null" json:"user_id"`
 	User       User      `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:UserID;references:ID" json:"user"`
 	ElectionID uint      `gorm:"uniqueIndex:idx_user_election;not null" json:"election_id"`
 	Election   Election  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:ElectionID;references:ID" json:"election"`
 	VotedAt    time.Time `json:"voted_at"`
+}
+
+func (vl *VoterLog) BeforeCreate(tx *gorm.DB) (err error) {
+	if vl.ID == "" {
+		vl.ID = uuid.NewString()
+	}
+	return
 }
