@@ -196,8 +196,11 @@ func (s *BallotService) RunWorker(ctx context.Context) error {
 			jobs[i], jobs[j] = jobs[j], jobs[i]
 		})
 
-		// Proses job yang sudah diacak
+		// Proses job yang sudah diacak dengan jeda waktu acak (timing jitter)
 		for _, job := range jobs {
+			jitterMs := getRandomJitter(50, 250)
+			time.Sleep(time.Duration(jitterMs) * time.Millisecond)
+
 			if err := s.ProcessJob(ctx, job); err != nil {
 				log.Printf("ballot worker failed processing receipt %s: %v", job.ReceiptCode, err)
 				continue
@@ -256,4 +259,17 @@ func SignBallotJob(electionID, candidateID, batchID uint, receiptCode string) st
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(payload))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// getRandomJitter menghasilkan jeda waktu acak dalam milidetik antara minMs dan maxMs
+// untuk memutus korelasi waktu antara pencatatan voter log dan persistensi ballot.
+func getRandomJitter(minMs, maxMs int) int {
+	if maxMs <= minMs {
+		return minMs
+	}
+	b := make([]byte, 1)
+	if _, err := rand.Read(b); err != nil {
+		return minMs
+	}
+	return minMs + int(b[0])%(maxMs-minMs+1)
 }
