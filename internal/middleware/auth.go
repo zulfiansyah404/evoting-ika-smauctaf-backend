@@ -34,8 +34,8 @@ func extractClaims(c *gin.Context) (jwt.MapClaims, bool) {
 }
 
 func setAuthContext(c *gin.Context, claims jwt.MapClaims) {
-	if userID, ok := claims["user_id"].(float64); ok {
-		c.Set("user_id", uint(userID))
+	if userID, ok := claims["user_id"].(string); ok {
+		c.Set("user_id", userID)
 	}
 	if role, ok := claims["role"].(string); ok {
 		c.Set("role", role)

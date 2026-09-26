@@ -3,6 +3,7 @@ package models
 import (
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -13,7 +14,7 @@ const (
 )
 
 type Election struct {
-	ID          uint           `gorm:"primaryKey" json:"id"`
+	ID          string         `gorm:"primaryKey;type:uuid;default:gen_random_uuid();not null" json:"id"`
 	Name        string         `gorm:"unique;not null" json:"name" binding:"required"`
 	Description string         `json:"description"`
 	StartTime   time.Time      `gorm:"not null" json:"start_time" binding:"required"`
@@ -22,4 +23,11 @@ type Election struct {
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	DeletedAt   gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+}
+
+func (e *Election) BeforeCreate(tx *gorm.DB) (err error) {
+	if e.ID == "" {
+		e.ID = uuid.NewString()
+	}
+	return
 }

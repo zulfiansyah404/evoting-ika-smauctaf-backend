@@ -9,6 +9,7 @@ import (
 
 	"evoting-ika-smauctaf-backend/internal/models"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -38,6 +39,9 @@ func seedUsersIfEmpty(db *gorm.DB) error {
 	}
 
 	for i := range users {
+		if users[i].ID == "" {
+			users[i].ID = uuid.NewString()
+		}
 		hasEmail := users[i].Email != nil && strings.TrimSpace(*users[i].Email) != ""
 		hasNumber := users[i].Number != nil && strings.TrimSpace(*users[i].Number) != ""
 		if !hasEmail && !hasNumber {

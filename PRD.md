@@ -20,7 +20,7 @@
 | :--- | :--- | :--- |
 | **Public** | Tamu / Klien yang belum terotentikasi | `POST /api/login`, `GET /api/elections`, `GET /api/candidates`, `GET /api/batches` |
 | **Voter** | Alumni terdaftar yang memiliki hak suara | Semua endpoint Public + `POST /api/ballots` (pemungutan suara), `GET /api/profile` |
-| **Admin** | Panitia / Penyelenggara Pemilihan | Seluruh endpoint manajerial di `/api/admin/*` (CRUD Election, Candidate, Batch, User, Rekapitulasi Suara) |
+| **Admin** | Panitia / Penyelenggara Pemilihan | Seluruh endpoint manajerial di `/api/admin/*` (CRUD Election, Candidate, Batch, User, Audit Logs, Rekapitulasi Suara) |
 
 ---
 
@@ -72,6 +72,12 @@
 - **User / Pemilih**:
   - Admin dapat mendaftarkan akun pemilih baru secara individual.
   - Validasi bahwa pemilih bertipe `voter` wajib memiliki relasi `id_batch`, sedangkan `admin` tidak terikat angkatan.
+
+### G. Modul Audit Trail (`internal/handlers/audit.go` & `services/audit.go`)
+- **Pencatatan Aktivitas Non-Voting**: Mencatat aktivitas administratif (CREATE, UPDATE, DELETE pada entitas `user`, `batch`, `election`, `candidate`) dan `LOGIN` secara persisten pada tabel `audit_logs`.
+- **Eksklusi Mutlak Pemungutan Suara**: Pemungutan suara (`ballots`, `voter_logs`) dilarang keras dicatat dalam audit trail demi menjamin integritas kerahasiaan pilihan (*secret ballot*).
+- **Asinkron & Non-Blocking**: Pencatatan audit dijalankan pada background goroutine agar tidak membebani durasi respon HTTP client.
+- **Pencarian & Paginasi**: Endpoint `GET /api/admin/audit-logs` mendukung penyaringan berdasarkan `entity`, `action`, pencarian kata kunci (`search`), dan paginasi standar (`page`, `limit`).
 
 ---
 

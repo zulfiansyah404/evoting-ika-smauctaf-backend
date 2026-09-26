@@ -74,7 +74,7 @@ erDiagram
     CANDIDATES ||--o{ BALLOTS : "menerima suara"
 
     BATCHES {
-        bigint id PK
+        uuid id PK
         varchar name "Unique"
         int number
         varchar branch "Check: Deli Serdang / Sukoharjo"
@@ -84,20 +84,20 @@ erDiagram
     }
 
     USERS {
-        bigint id PK
+        uuid id PK
         varchar name
         varchar email "Unique, Nullable"
         varchar number "Unique, Nullable"
         varchar password_hash
         varchar role "voter / admin"
-        bigint id_batch FK "Nullable for admin"
+        uuid id_batch FK "Nullable for admin"
         timestamp created_at
         timestamp updated_at
         timestamp deleted_at
     }
 
     ELECTIONS {
-        bigint id PK
+        uuid id PK
         varchar name "Unique"
         text description
         timestamp start_time
@@ -109,9 +109,9 @@ erDiagram
     }
 
     CANDIDATES {
-        bigint id PK
-        bigint id_election FK "Unique composite with id_user"
-        bigint id_user FK "Unique composite with id_election"
+        uuid id PK
+        uuid id_election FK "Unique composite with id_user"
+        uuid id_user FK "Unique composite with id_election"
         varchar initials
         text vision
         text mission
@@ -121,20 +121,38 @@ erDiagram
 
     VOTER_LOGS {
         uuid id PK
-        bigint user_id FK "Unique composite with election_id"
-        bigint election_id FK "Unique composite with user_id"
+        uuid user_id FK "Unique composite with election_id"
+        uuid election_id FK "Unique composite with user_id"
         timestamp voted_at
     }
 
     BALLOTS {
         uuid id PK
-        bigint election_id FK
-        bigint candidate_id FK
-        bigint batch_id FK
+        uuid election_id FK
+        uuid candidate_id FK
+        uuid batch_id FK
         varchar receipt_code "Unique"
         text signature "HMAC-SHA256"
     }
+
+    AUDIT_LOGS {
+        uuid id PK
+        uuid user_id FK "Nullable"
+        varchar user_name
+        varchar user_role
+        varchar action "CREATE / UPDATE / DELETE / LOGIN"
+        varchar entity "user / batch / election / candidate / auth"
+        varchar entity_id "Nullable"
+        text details
+        varchar ip_address
+        text user_agent
+        timestamp created_at
+    }
 ```
+
+> **Catatan Audit Trail & Anonimitas**:
+> Tabel `AUDIT_LOGS` digunakan khusus untuk mencatat aktivitas administratif (CREATE, UPDATE, DELETE pada entitas `user`, `batch`, `election`, `candidate`) dan aktivitas `LOGIN`. Seluruh operasi pemungutan suara (`ballots` dan `voter_logs`) **secara ketat dikecualikan dari audit log** untuk menjamin tidak adanya korelasi antara identitas pemilih dan surat suara yang dicoblos (*secret ballot guarantee*).
+
 
 ---
 

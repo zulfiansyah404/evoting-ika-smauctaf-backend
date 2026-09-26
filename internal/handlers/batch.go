@@ -1,17 +1,20 @@
 package handlers
 
 import (
+	"fmt"
+	"net/http"
+
 	"evoting-ika-smauctaf-backend/internal/models"
 	"evoting-ika-smauctaf-backend/internal/response"
-
-	"net/http"
+	"evoting-ika-smauctaf-backend/internal/services"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 type BatchHandler struct {
-	DB *gorm.DB
+	DB    *gorm.DB
+	Audit *services.AuditService
 }
 
 // Fungsi untuk validasi apakah batch antara "Deli Serdang" dan "Sukoharjo"
@@ -20,7 +23,10 @@ func isValidBranch(branch string) bool {
 }
 
 func NewBatchHandler(db *gorm.DB) *BatchHandler {
-	return &BatchHandler{DB: db}
+	return &BatchHandler{
+		DB:    db,
+		Audit: services.NewAuditService(db),
+	}
 }
 
 /* Function 1: Get All Batches */
@@ -79,6 +85,19 @@ func (h *BatchHandler) AddBatch(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat batch", nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "CREATE",
+		Entity:    "batch",
+		EntityID:  newBatch.ID,
+		Details:   fmt.Sprintf("Membuat angkatan baru: %s (%s, ke-%d)", newBatch.Name, newBatch.Branch, newBatch.Number),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONCreated(c, gin.H{"batch_id": newBatch.ID}, "Batch dibuat")
 }
 
@@ -109,6 +128,18 @@ func (h *BatchHandler) AddMultipleBatches(c *gin.Context) {
 			return
 		}
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "CREATE",
+		Entity:    "batch",
+		Details:   fmt.Sprintf("Membuat %d angkatan secara massal", len(newBatches)),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONCreated(c, nil, "Batches dibuat")
 }
 
@@ -116,7 +147,7 @@ func (h *BatchHandler) AddMultipleBatches(c *gin.Context) {
 func (h *BatchHandler) UpdateBatch(c *gin.Context) {
 	id := c.Param("id")
 	var batch models.Batch
-	if err := h.DB.First(&batch, id).Error; err != nil {
+	if err := h.DB.First(&batch, "id = ?", id).Error; err != nil {
 		response.JSONError(c, http.StatusNotFound, "Batch tidak ditemukan", nil)
 		return
 	}
@@ -127,14 +158,41 @@ func (h *BatchHandler) UpdateBatch(c *gin.Context) {
 	}
 
 	h.DB.Save(&batch)
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "UPDATE",
+		Entity:    "batch",
+		EntityID:  batch.ID,
+		Details:   fmt.Sprintf("Memperbarui data angkatan: %s (%s, ke-%d)", batch.Name, batch.Branch, batch.Number),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, nil, "Batch diperbarui")
 }
 
 /* Function 4: Delete Batch */
 func (h *BatchHandler) DeleteBatch(c *gin.Context) {
-	if err := h.DB.Delete(&models.Batch{}, c.Param("id")).Error; err != nil {
+	id := c.Param("id")
+	if err := h.DB.Delete(&models.Batch{}, "id = ?", id).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus batch", nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "DELETE",
+		Entity:    "batch",
+		EntityID:  id,
+		Details:   fmt.Sprintf("Menghapus angkatan dengan ID: %s", id),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, nil, "Batch dihapus")
 }

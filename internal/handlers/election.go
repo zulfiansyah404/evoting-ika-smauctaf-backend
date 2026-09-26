@@ -1,22 +1,28 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
 	"evoting-ika-smauctaf-backend/internal/models"
 	"evoting-ika-smauctaf-backend/internal/response"
+	"evoting-ika-smauctaf-backend/internal/services"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 type ElectionHandler struct {
-	DB *gorm.DB
+	DB    *gorm.DB
+	Audit *services.AuditService
 }
 
 func NewElectionHandler(db *gorm.DB) *ElectionHandler {
-	return &ElectionHandler{DB: db}
+	return &ElectionHandler{
+		DB:    db,
+		Audit: services.NewAuditService(db),
+	}
 }
 
 type ElectionInput struct {
@@ -124,6 +130,18 @@ func (h *ElectionHandler) AddElection(c *gin.Context) {
 		return
 	}
 
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "CREATE",
+		Entity:    "election",
+		EntityID:  newElection.ID,
+		Details:   fmt.Sprintf("Membuat pemilihan baru: %s (Status: %s)", newElection.Name, newElection.Status),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONCreated(c, gin.H{"election_id": newElection.ID}, "Pemilihan dibuat")
 }
 
@@ -131,7 +149,7 @@ func (h *ElectionHandler) AddElection(c *gin.Context) {
 func (h *ElectionHandler) UpdateElection(c *gin.Context) {
 	id := c.Param("id")
 	var election models.Election
-	if err := h.DB.First(&election, id).Error; err != nil {
+	if err := h.DB.First(&election, "id = ?", id).Error; err != nil {
 		response.JSONError(c, http.StatusNotFound, "Pemilihan tidak ditemukan", nil)
 		return
 	}
@@ -202,6 +220,18 @@ func (h *ElectionHandler) UpdateElection(c *gin.Context) {
 		return
 	}
 
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "UPDATE",
+		Entity:    "election",
+		EntityID:  election.ID,
+		Details:   fmt.Sprintf("Memperbarui pemilihan: %s (Status: %s)", election.Name, election.Status),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, election, "Pemilihan diperbarui")
 }
 
@@ -209,7 +239,7 @@ func (h *ElectionHandler) UpdateElection(c *gin.Context) {
 func (h *ElectionHandler) CompleteElection(c *gin.Context) {
 	id := c.Param("id")
 	var election models.Election
-	if err := h.DB.First(&election, id).Error; err != nil {
+	if err := h.DB.First(&election, "id = ?", id).Error; err != nil {
 		response.JSONError(c, http.StatusNotFound, "Pemilihan tidak ditemukan", nil)
 		return
 	}
@@ -229,6 +259,18 @@ func (h *ElectionHandler) CompleteElection(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengakhiri pemilihan: "+err.Error(), nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "UPDATE",
+		Entity:    "election",
+		EntityID:  election.ID,
+		Details:   fmt.Sprintf("Mengakhiri pemilihan (status diubah ke complete): %s", election.Name),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
 
 	response.JSONSuccess(c, election, "Pemilihan berhasil diakhiri dan status diubah menjadi complete")
 }
@@ -251,7 +293,7 @@ func (h *ElectionHandler) DeleteElection(c *gin.Context) {
 			return err
 		}
 		// 4. Hapus election
-		if err := tx.Delete(&models.Election{}, id).Error; err != nil {
+		if err := tx.Delete(&models.Election{}, "id = ?", id).Error; err != nil {
 			return err
 		}
 		return nil
@@ -261,5 +303,18 @@ func (h *ElectionHandler) DeleteElection(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pemilihan: "+err.Error(), nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "DELETE",
+		Entity:    "election",
+		EntityID:  id,
+		Details:   fmt.Sprintf("Menghapus pemilihan dengan ID: %s beserta seluruh relasinya", id),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, nil, "Pemilihan berhasil dihapus")
 }

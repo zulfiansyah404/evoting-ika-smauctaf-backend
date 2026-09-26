@@ -1,36 +1,41 @@
 package handlers
 
 import (
+	"fmt"
+	"net/http"
+
 	"evoting-ika-smauctaf-backend/internal/models"
 	"evoting-ika-smauctaf-backend/internal/response"
-
-	// "evoting-ika-smauctaf-backend/internal/utils"
-	"net/http"
+	"evoting-ika-smauctaf-backend/internal/services"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 type CandidateHandler struct {
-	DB *gorm.DB
+	DB    *gorm.DB
+	Audit *services.AuditService
 }
 
 func NewCandidateHandler(db *gorm.DB) *CandidateHandler {
-	return &CandidateHandler{DB: db}
+	return &CandidateHandler{
+		DB:    db,
+		Audit: services.NewAuditService(db),
+	}
 }
 
 type CandidateInput struct {
-	IDUser     uint   `json:"id_user" binding:"required"`
+	IDUser     string `json:"id_user" binding:"required"`
 	Vision     string `json:"vision" binding:"required"`
 	Mission    string `json:"mission" binding:"required"`
 	Initials   string `json:"initials" binding:"required"`
-	IDElection uint   `json:"id_election" binding:"required"`
+	IDElection string `json:"id_election" binding:"required"`
 }
 
 type CandidateResponse struct {
-	ID           uint   `json:"id"`
-	IDUser       uint   `json:"id_user"`
-	IDElection   uint   `json:"id_election"`
+	ID           string `json:"id"`
+	IDUser       string `json:"id_user"`
+	IDElection   string `json:"id_election"`
 	Initials     string `json:"initials"`
 	UserName     string `json:"user_name"`
 	BatchName    string `json:"batch_name"`
@@ -117,6 +122,19 @@ func (h *CandidateHandler) AddCandidate(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat kandidat", nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "CREATE",
+		Entity:    "candidate",
+		EntityID:  candidate.ID,
+		Details:   fmt.Sprintf("Mendaftarkan kandidat: Inisial '%s' pada pemilihan ID '%s'", candidate.Initials, candidate.IDElection),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONCreated(c, gin.H{"candidate_id": candidate.ID}, "Kandidat dibuat")
 }
 
@@ -124,7 +142,7 @@ func (h *CandidateHandler) AddCandidate(c *gin.Context) {
 func (h *CandidateHandler) UpdateCandidate(c *gin.Context) {
 	id := c.Param("id")
 	var candidate models.Candidate
-	if err := h.DB.First(&candidate, id).Error; err != nil {
+	if err := h.DB.First(&candidate, "id = ?", id).Error; err != nil {
 		response.JSONError(c, http.StatusNotFound, "Kandidat tidak ditemukan", nil)
 		return
 	}
@@ -145,6 +163,19 @@ func (h *CandidateHandler) UpdateCandidate(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui kandidat", nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "UPDATE",
+		Entity:    "candidate",
+		EntityID:  candidate.ID,
+		Details:   fmt.Sprintf("Memperbarui data kandidat: Inisial '%s'", candidate.Initials),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, nil, "Kandidat diperbarui")
 }
 
@@ -158,7 +189,7 @@ func (h *CandidateHandler) DeleteCandidate(c *gin.Context) {
 			return err
 		}
 		// 2. Hapus kandidat
-		if err := tx.Delete(&models.Candidate{}, id).Error; err != nil {
+		if err := tx.Delete(&models.Candidate{}, "id = ?", id).Error; err != nil {
 			return err
 		}
 		return nil
@@ -168,5 +199,18 @@ func (h *CandidateHandler) DeleteCandidate(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus kandidat: "+err.Error(), nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "DELETE",
+		Entity:    "candidate",
+		EntityID:  id,
+		Details:   fmt.Sprintf("Menghapus kandidat dengan ID: %s", id),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, nil, "Kandidat berhasil dihapus")
 }

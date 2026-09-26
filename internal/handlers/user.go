@@ -9,6 +9,7 @@ import (
 
 	"evoting-ika-smauctaf-backend/internal/models"
 	"evoting-ika-smauctaf-backend/internal/response"
+	"evoting-ika-smauctaf-backend/internal/services"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -17,11 +18,15 @@ import (
 )
 
 type UserHandler struct {
-	DB *gorm.DB
+	DB    *gorm.DB
+	Audit *services.AuditService
 }
 
 func NewUserHandler(db *gorm.DB) *UserHandler {
-	return &UserHandler{DB: db}
+	return &UserHandler{
+		DB:    db,
+		Audit: services.NewAuditService(db),
+	}
 }
 
 type LoginInput struct {
@@ -35,7 +40,7 @@ type UserInput struct {
 	Name     string  `json:"name" binding:"required"`
 	Email    *string `json:"email"`
 	Password string  `json:"password" binding:"required"`
-	IDBatch  uint    `json:"id_batch"`
+	IDBatch  *string `json:"id_batch"`
 	Number   *string `json:"number"`
 	Role     string  `json:"role"`
 }
@@ -44,7 +49,7 @@ type UpdateUserInput struct {
 	Name     string  `json:"name"`
 	Email    *string `json:"email"`
 	Password string  `json:"password"`
-	IDBatch  *uint   `json:"id_batch"`
+	IDBatch  *string `json:"id_batch"`
 	Number   *string `json:"number"`
 	Role     string  `json:"role"`
 }
@@ -94,6 +99,18 @@ func (h *UserHandler) Login(c *gin.Context) {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenString, _ := token.SignedString([]byte(os.Getenv("JWT_SECRET")))
 
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    &user.ID,
+		UserName:  user.Name,
+		UserRole:  user.Role,
+		Action:    "LOGIN",
+		Entity:    "auth",
+		EntityID:  user.ID,
+		Details:   fmt.Sprintf("Pengguna %s (%s) berhasil login", user.Name, user.Role),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, gin.H{"token": tokenString}, "login successful")
 }
 
@@ -125,18 +142,19 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 		role = input.Role
 	}
 
-	var idBatchPtr *uint
+	var idBatchPtr *string
 	if role != "admin" {
-		if input.IDBatch == 0 {
+		if input.IDBatch == nil || strings.TrimSpace(*input.IDBatch) == "" {
 			response.JSONError(c, http.StatusBadRequest, "ID Angkatan wajib diisi untuk voter", nil)
 			return
 		}
+		cleanBatchID := strings.TrimSpace(*input.IDBatch)
 		var batch models.Batch
-		if err := h.DB.First(&batch, input.IDBatch).Error; err != nil {
+		if err := h.DB.First(&batch, "id = ?", cleanBatchID).Error; err != nil {
 			response.JSONError(c, http.StatusBadRequest, "Batch dengan ID yang diberikan tidak ditemukan", nil)
 			return
 		}
-		idBatchPtr = &input.IDBatch
+		idBatchPtr = &cleanBatchID
 	}
 
 	if emailPtr != nil {
@@ -168,6 +186,19 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat user: "+err.Error(), nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "CREATE",
+		Entity:    "user",
+		EntityID:  user.ID,
+		Details:   fmt.Sprintf("Membuat pengguna baru: %s (%s)", user.Name, user.Role),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONCreated(c, gin.H{"user_id": user.ID}, "User dibuat")
 }
 
@@ -200,18 +231,19 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 			role = input.Role
 		}
 
-		var idBatchPtr *uint
+		var idBatchPtr *string
 		if role != "admin" {
-			if input.IDBatch == 0 {
+			if input.IDBatch == nil || strings.TrimSpace(*input.IDBatch) == "" {
 				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: ID Angkatan wajib diisi untuk voter", i+1), nil)
 				return
 			}
+			cleanBatchID := strings.TrimSpace(*input.IDBatch)
 			var batch models.Batch
-			if err := h.DB.First(&batch, input.IDBatch).Error; err != nil {
-				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: Batch dengan ID %d tidak ditemukan", i+1, input.IDBatch), nil)
+			if err := h.DB.First(&batch, "id = ?", cleanBatchID).Error; err != nil {
+				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: Batch dengan ID %s tidak ditemukan", i+1, cleanBatchID), nil)
 				return
 			}
-			idBatchPtr = &input.IDBatch
+			idBatchPtr = &cleanBatchID
 		}
 
 		if emailPtr != nil {
@@ -244,6 +276,18 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 			return
 		}
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "CREATE",
+		Entity:    "user",
+		Details:   fmt.Sprintf("Membuat %d pengguna baru secara batch", len(inputs)),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONCreated(c, nil, "Users dibuat")
 }
 
@@ -352,15 +396,16 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		user.Role = input.Role
 	}
 	if input.IDBatch != nil {
-		if *input.IDBatch == 0 || user.Role == "admin" {
+		cleanBatchID := strings.TrimSpace(*input.IDBatch)
+		if cleanBatchID == "" || user.Role == "admin" {
 			user.IDBatch = nil
 		} else {
 			var batch models.Batch
-			if err := h.DB.First(&batch, *input.IDBatch).Error; err != nil {
+			if err := h.DB.First(&batch, "id = ?", cleanBatchID).Error; err != nil {
 				response.JSONError(c, http.StatusBadRequest, "Angkatan tidak ditemukan", nil)
 				return
 			}
-			user.IDBatch = input.IDBatch
+			user.IDBatch = &cleanBatchID
 		}
 	}
 	if input.Password != "" {
@@ -376,14 +421,41 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui user: "+err.Error(), nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "UPDATE",
+		Entity:    "user",
+		EntityID:  user.ID,
+		Details:   fmt.Sprintf("Memperbarui data pengguna: %s", user.Name),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, nil, "User diperbarui")
 }
 
 /* Function 6: Delete User */
 func (h *UserHandler) DeleteUser(c *gin.Context) {
-	if err := h.DB.Delete(&models.User{}, c.Param("id")).Error; err != nil {
+	id := c.Param("id")
+	if err := h.DB.Delete(&models.User{}, "id = ?", id).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus user", nil)
 		return
 	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "DELETE",
+		Entity:    "user",
+		EntityID:  id,
+		Details:   fmt.Sprintf("Menghapus pengguna dengan ID: %s", id),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
 	response.JSONSuccess(c, nil, "User dihapus")
 }

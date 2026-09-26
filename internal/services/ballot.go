@@ -25,9 +25,9 @@ const BallotQueueKey = "ballot:queue"
 
 // BallotJob merepresentasikan payload suara di Redis tanpa menyertakan identitas voter
 type BallotJob struct {
-	ElectionID  uint   `json:"election_id"`
-	CandidateID uint   `json:"candidate_id"`
-	BatchID     uint   `json:"batch_id"`
+	ElectionID  string `json:"election_id"`
+	CandidateID string `json:"candidate_id"`
+	BatchID     string `json:"batch_id"`
 	ReceiptCode string `json:"receipt_code"`
 	Signature   string `json:"signature"`
 }
@@ -42,23 +42,23 @@ func NewBallotService(db *gorm.DB, rdb *redis.Client) *BallotService {
 }
 
 // CastVote memvalidasi voter, mencatat VoterLog (Solusi 3), lalu meng-enqueue BallotJob anonim (Solusi 1)
-func (s *BallotService) CastVote(ctx context.Context, userID, electionID, candidateID uint) (string, error) {
+func (s *BallotService) CastVote(ctx context.Context, userID, electionID, candidateID string) (string, error) {
 	var user models.User
-	if err := s.DB.WithContext(ctx).Preload("Batch").First(&user, userID).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Preload("Batch").First(&user, "id = ?", userID).Error; err != nil {
 		return "", err
 	}
 	if user.Role == "admin" {
 		return "", errors.New("admin tidak dapat melakukan voting")
 	}
-	if user.IDBatch == nil || *user.IDBatch == 0 {
+	if user.IDBatch == nil || strings.TrimSpace(*user.IDBatch) == "" {
 		return "", errors.New("user belum memiliki batch")
 	}
 
 	var election models.Election
-	if err := s.DB.WithContext(ctx).First(&election, electionID).Error; err != nil {
+	if err := s.DB.WithContext(ctx).First(&election, "id = ?", electionID).Error; err != nil {
 		return "", err
 	}
-	if candidateID == 0 {
+	if strings.TrimSpace(candidateID) == "" {
 		return "", errors.New("candidate tidak valid")
 	}
 
@@ -137,8 +137,8 @@ func (s *BallotService) CastVote(ctx context.Context, userID, electionID, candid
 	}
 
 	// Real-time stat counter (buffered for graphs)
-	statsKey := fmt.Sprintf("election:%d:stats", electionID)
-	candField := fmt.Sprintf("candidate:%d", candidateID)
+	statsKey := fmt.Sprintf("election:%s:stats", electionID)
+	candField := fmt.Sprintf("candidate:%s", candidateID)
 	s.Redis.HIncrBy(ctx, statsKey, candField, 1)
 
 	return receiptCode, nil
@@ -213,7 +213,7 @@ func (s *BallotService) RunWorker(ctx context.Context) error {
 func (s *BallotService) ProcessJob(ctx context.Context, job BallotJob) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var election models.Election
-		if err := tx.First(&election, job.ElectionID).Error; err != nil {
+		if err := tx.First(&election, "id = ?", job.ElectionID).Error; err != nil {
 			return err
 		}
 
@@ -252,10 +252,10 @@ func GenerateReceiptCode() (string, error) {
 }
 
 // SignBallotJob menghasilkan HMAC-SHA256 tanpa melibatkan userID
-func SignBallotJob(electionID, candidateID, batchID uint, receiptCode string) string {
+func SignBallotJob(electionID, candidateID, batchID string, receiptCode string) string {
 	secret := os.Getenv("BALLOT_SECRET")
 
-	payload := fmt.Sprintf("%d:%d:%d:%s", electionID, candidateID, batchID, receiptCode)
+	payload := fmt.Sprintf("%s:%s:%s:%s", electionID, candidateID, batchID, receiptCode)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(payload))
 	return hex.EncodeToString(mac.Sum(nil))

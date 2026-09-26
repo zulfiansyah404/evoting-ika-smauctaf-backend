@@ -29,8 +29,8 @@ func NewBallotHandler(db *gorm.DB, rdb *redis.Client) *BallotHandler {
 }
 
 type BallotInput struct {
-	ElectionID  uint `json:"election_id" binding:"required"`
-	CandidateID uint `json:"candidate_id" binding:"required"`
+	ElectionID  string `json:"election_id" binding:"required"`
+	CandidateID string `json:"candidate_id" binding:"required"`
 }
 
 func (h *BallotHandler) CastBallot(c *gin.Context) {
@@ -46,8 +46,8 @@ func (h *BallotHandler) CastBallot(c *gin.Context) {
 		return
 	}
 
-	userID, ok := userIDValue.(uint)
-	if !ok || userID == 0 {
+	userID, ok := userIDValue.(string)
+	if !ok || strings.TrimSpace(userID) == "" {
 		response.JSONError(c, http.StatusUnauthorized, "Sesi login tidak valid", nil)
 		return
 	}
@@ -72,22 +72,16 @@ func (h *BallotHandler) GetBallots(c *gin.Context) {
 	var ballots []models.Ballot
 	query := h.DB.Preload("Election").Preload("Candidate").Preload("Batch")
 
-	if electionID := c.Query("election_id"); electionID != "" {
-		if parsedElectionID, err := strconv.ParseUint(electionID, 10, 64); err == nil {
-			query = query.Where("election_id = ?", parsedElectionID)
-		}
+	if electionID := strings.TrimSpace(c.Query("election_id")); electionID != "" {
+		query = query.Where("election_id = ?", electionID)
 	}
 
-	if candidateID := c.Query("candidate_id"); candidateID != "" {
-		if parsedCandidateID, err := strconv.ParseUint(candidateID, 10, 64); err == nil {
-			query = query.Where("candidate_id = ?", parsedCandidateID)
-		}
+	if candidateID := strings.TrimSpace(c.Query("candidate_id")); candidateID != "" {
+		query = query.Where("candidate_id = ?", candidateID)
 	}
 
-	if batchID := c.Query("batch_id"); batchID != "" {
-		if parsedBatchID, err := strconv.ParseUint(batchID, 10, 64); err == nil {
-			query = query.Where("batch_id = ?", parsedBatchID)
-		}
+	if batchID := strings.TrimSpace(c.Query("batch_id")); batchID != "" {
+		query = query.Where("batch_id = ?", batchID)
 	}
 
 	if err := query.Find(&ballots).Error; err != nil {

@@ -9,6 +9,7 @@ import (
 
 	"evoting-ika-smauctaf-backend/internal/models"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -38,6 +39,9 @@ func seedBatchesIfEmpty(db *gorm.DB) error {
 	}
 
 	for i := range batches {
+		if batches[i].ID == "" {
+			batches[i].ID = uuid.NewString()
+		}
 		if strings.TrimSpace(batches[i].Name) == "" {
 			return fmt.Errorf("batch index %d memiliki name kosong", i)
 		}

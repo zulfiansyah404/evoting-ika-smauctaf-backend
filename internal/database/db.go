@@ -8,6 +8,7 @@ import (
 
 	"evoting-ika-smauctaf-backend/internal/models"
 
+	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -37,6 +38,7 @@ func InitDB() *gorm.DB {
 		&models.Candidate{},
 		&models.Ballot{},
 		&models.VoterLog{},
+		&models.AuditLog{},
 	)
 
 	if err != nil {
@@ -59,6 +61,7 @@ func InitDB() *gorm.DB {
 	}
 	if err := db.Where("email = ?", adminEmail).First(&admin).Error; err != nil {
 		admin = models.User{
+			ID:           uuid.NewString(),
 			Name:         "Administrator",
 			Email:        &adminEmail,
 			PasswordHash: os.Getenv("PASSWORD_ADMIN"),

@@ -34,9 +34,9 @@ func TestGenerateReceiptCode(t *testing.T) {
 func TestSignBallotJob_AnonymityAndIntegrity(t *testing.T) {
 	os.Setenv("BALLOT_SECRET", "test_secret_key_123")
 
-	electionID := uint(1)
-	candidateID := uint(2)
-	batchID := uint(12)
+	electionID := "e1111111-1111-1111-1111-111111111111"
+	candidateID := "c2222222-2222-2222-2222-222222222222"
+	batchID := "b3333333-3333-3333-3333-333333333333"
 	receiptCode := "BLT-0123456789abcdef"
 
 	sig1 := SignBallotJob(electionID, candidateID, batchID, receiptCode)
@@ -51,7 +51,7 @@ func TestSignBallotJob_AnonymityAndIntegrity(t *testing.T) {
 	}
 
 	// Different candidate -> different signature
-	sigDifferentCandidate := SignBallotJob(electionID, uint(3), batchID, receiptCode)
+	sigDifferentCandidate := SignBallotJob(electionID, "c3333333-3333-3333-3333-333333333333", batchID, receiptCode)
 	if sig1 == sigDifferentCandidate {
 		t.Errorf("Expected different signature for different candidate")
 	}

@@ -21,6 +21,7 @@ func SetupRouter(db *gorm.DB, rdb *redis.Client) *gin.Engine {
 	electionHandler := handlers.NewElectionHandler(db)
 	batchHandler := handlers.NewBatchHandler(db)
 	ballotHandler := handlers.NewBallotHandler(db, rdb)
+	auditHandler := handlers.NewAuditHandler(db)
 
 	// 2. Buat Base Grouping
 	api := r.Group("/api")
@@ -35,5 +36,6 @@ func SetupRouter(db *gorm.DB, rdb *redis.Client) *gin.Engine {
 	ElectionRoutes(api, admin, electionHandler)
 	BatchRoutes(api, admin, batchHandler)
 	BallotRoutes(api, admin, ballotHandler)
+	AuditRoutes(admin, auditHandler)
 	return r
 }

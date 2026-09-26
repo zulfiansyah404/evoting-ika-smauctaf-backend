@@ -4,18 +4,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
 type User struct {
-	ID           uint    `gorm:"primaryKey" json:"id"`
+	ID           string  `gorm:"primaryKey;type:uuid;default:gen_random_uuid();not null" json:"id"`
 	PasswordHash string  `gorm:"not null" json:"password"`
 	Role         string  `gorm:"default:'voter'" json:"role"`
 	Name         string  `gorm:"not null" json:"name"`
 	Email        *string `gorm:"uniqueIndex" json:"email"`
 	Number       *string `gorm:"uniqueIndex" json:"number"`
-	IDBatch      *uint   `json:"id_batch"`
+	IDBatch      *string `gorm:"type:uuid" json:"id_batch"`
 
 	Candidates []Candidate `gorm:"foreignKey:IDUser;references:ID" json:"candidates,omitempty"`
 
@@ -42,8 +43,12 @@ func (u *User) BeforeSave(tx *gorm.DB) (err error) {
 func (u *User) BeforeCreate(tx *gorm.DB) (err error) {
 	u.normalizeContacts()
 
+	if u.ID == "" {
+		u.ID = uuid.NewString()
+	}
+
 	// 1. Validasi relasi Batch berdasarkan Role
-	if u.Role != "admin" && (u.IDBatch == nil || *u.IDBatch == 0) {
+	if u.Role != "admin" && (u.IDBatch == nil || strings.TrimSpace(*u.IDBatch) == "") {
 		return gorm.ErrInvalidData
 	}
 	if u.Role == "admin" {
