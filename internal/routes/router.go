@@ -14,6 +14,8 @@ func SetupRouter(db *gorm.DB, rdb *redis.Client) *gin.Engine {
 	r := gin.Default()
 	// global recovery middleware that returns standardized responses
 	r.Use(middleware.Recovery())
+	// global CORS middleware
+	r.Use(middleware.CORSMiddleware())
 
 	// 1. Inisialisasi semua Handlers
 	userHandler := handlers.NewUserHandler(db)
