@@ -13,4 +13,5 @@ func CandidateRoutes(public *gin.RouterGroup, admin *gin.RouterGroup, h *handler
 	admin.POST("/candidates", h.AddCandidate)
 	admin.PUT("/candidates/:id", h.UpdateCandidate)
 	admin.DELETE("/candidates/:id", h.DeleteCandidate)
+	admin.POST("/candidates/bulk-delete", h.BulkDeleteCandidates)
 }

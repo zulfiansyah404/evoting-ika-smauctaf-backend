@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,12 +140,17 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 	}
 
 	role := "voter"
+	actorID, actorRole := getActorContext(c)
 	if input.Role != "" {
-		role = input.Role
+		if actorRole == "operator" {
+			role = "voter" // Operator hanya berwenang membuat voter
+		} else {
+			role = input.Role
+		}
 	}
 
 	var idBatchPtr *string
-	if role != "admin" {
+	if role == "voter" {
 		if input.IDBatch == nil || strings.TrimSpace(*input.IDBatch) == "" {
 			response.JSONError(c, http.StatusBadRequest, "ID Angkatan wajib diisi untuk voter", nil)
 			return
@@ -187,7 +194,6 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 		return
 	}
 
-	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
 		UserID:    actorID,
 		UserRole:  actorRole,
@@ -210,6 +216,8 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 		return
 	}
 
+	actorID, actorRole := getActorContext(c)
+
 	for i, input := range inputs {
 		var emailPtr, numberPtr *string
 		if input.Email != nil && strings.TrimSpace(*input.Email) != "" {
@@ -228,11 +236,15 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 
 		role := "voter"
 		if input.Role != "" {
-			role = input.Role
+			if actorRole == "operator" {
+				role = "voter" // Operator hanya berwenang membuat voter
+			} else {
+				role = input.Role
+			}
 		}
 
 		var idBatchPtr *string
-		if role != "admin" {
+		if role == "voter" {
 			if input.IDBatch == nil || strings.TrimSpace(*input.IDBatch) == "" {
 				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: ID Angkatan wajib diisi untuk voter", i+1), nil)
 				return
@@ -277,7 +289,6 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 		}
 	}
 
-	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
 		UserID:    actorID,
 		UserRole:  actorRole,
@@ -296,8 +307,10 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 	var users []models.User
 	query := h.DB.Model(&models.User{}).Preload("Batch")
 
-	// Filter berdasarkan role (voter/admin)
-	if role := c.Query("role"); role != "" {
+	_, actorRole := getActorContext(c)
+	if actorRole == "operator" {
+		query = query.Where("users.role = 'voter'")
+	} else if role := c.Query("role"); role != "" {
 		query = query.Where("users.role = ?", role)
 	}
 
@@ -323,11 +336,56 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 		query = query.Where("users.name ILIKE ? OR users.email ILIKE ? OR users.number ILIKE ?", term, term, term)
 	}
 
-	if err := query.Order("users.id ASC").Find(&users).Error; err != nil {
+	// Check if pagination is requested or disabled
+	pageStr := c.Query("page")
+	limitStr := c.Query("limit")
+	allStr := c.Query("all")
+
+	if allStr == "true" {
+		if err := query.Order("users.id ASC").Find(&users).Error; err != nil {
+			response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil data user", nil)
+			return
+		}
+		response.JSONSuccess(c, users, "")
+		return
+	}
+
+	// Default pagination
+	page := 1
+	if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
+		page = p
+	}
+	limit := 10
+	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+		limit = l
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset := (page - 1) * limit
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghitung total data user", nil)
+		return
+	}
+
+	totalPages := int(math.Ceil(float64(total) / float64(limit)))
+	if totalPages == 0 {
+		totalPages = 1
+	}
+
+	if err := query.Order("users.id ASC").Limit(limit).Offset(offset).Find(&users).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil data user", nil)
 		return
 	}
-	response.JSONSuccess(c, users, "")
+
+	response.JSONPaginated(c, users, response.PaginationMeta{
+		Page:       page,
+		Limit:      limit,
+		Total:      total,
+		TotalPages: totalPages,
+	}, "")
 }
 
 /* Function 4: Get User by ID */
@@ -348,9 +406,22 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
+	actorID, actorRole := getActorContext(c)
+	if actorRole == "operator" {
+		if user.Role != "voter" {
+			response.JSONError(c, http.StatusForbidden, "Operator hanya berwenang mengubah data voter", nil)
+			return
+		}
+	}
+
 	var input UpdateUserInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: "+err.Error(), nil)
+		return
+	}
+
+	if actorRole == "operator" && input.Role != "" && input.Role != "voter" {
+		response.JSONError(c, http.StatusForbidden, "Operator tidak dapat mengubah peran pengguna", nil)
 		return
 	}
 
@@ -393,11 +464,15 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		user.Name = input.Name
 	}
 	if input.Role != "" {
-		user.Role = input.Role
+		if actorRole == "operator" {
+			user.Role = "voter"
+		} else {
+			user.Role = input.Role
+		}
 	}
 	if input.IDBatch != nil {
 		cleanBatchID := strings.TrimSpace(*input.IDBatch)
-		if cleanBatchID == "" || user.Role == "admin" {
+		if cleanBatchID == "" || user.Role == "admin" || user.Role == "operator" {
 			user.IDBatch = nil
 		} else {
 			var batch models.Batch
@@ -422,7 +497,6 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
-	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
 		UserID:    actorID,
 		UserRole:  actorRole,
@@ -440,12 +514,21 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 /* Function 6: Delete User */
 func (h *UserHandler) DeleteUser(c *gin.Context) {
 	id := c.Param("id")
+	actorID, actorRole := getActorContext(c)
+
+	if actorRole == "operator" {
+		var targetUser models.User
+		if err := h.DB.First(&targetUser, "id = ?", id).Error; err == nil && targetUser.Role != "voter" {
+			response.JSONError(c, http.StatusForbidden, "Operator hanya berwenang menghapus akun voter", nil)
+			return
+		}
+	}
+
 	if err := h.DB.Delete(&models.User{}, "id = ?", id).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus user", nil)
 		return
 	}
 
-	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
 		UserID:    actorID,
 		UserRole:  actorRole,
@@ -458,4 +541,60 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 	})
 
 	response.JSONSuccess(c, nil, "User dihapus")
+}
+
+type BulkDeleteInput struct {
+	IDs []string `json:"ids" binding:"required,min=1"`
+}
+
+/* Function 7: Bulk Delete Users */
+func (h *UserHandler) BulkDeleteUsers(c *gin.Context) {
+	var input BulkDeleteInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: daftar ID diperlukan", nil)
+		return
+	}
+
+	actorID, actorRole := getActorContext(c)
+	var validIDs []string
+	for _, id := range input.IDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		// Cegah user menghapus akunnya sendiri
+		if actorID != nil && *actorID == trimmed {
+			continue
+		}
+		validIDs = append(validIDs, trimmed)
+	}
+
+	if len(validIDs) == 0 {
+		response.JSONError(c, http.StatusBadRequest, "Tidak ada user valid yang dapat dihapus (akun sendiri tidak dapat dihapus)", nil)
+		return
+	}
+
+	var res *gorm.DB
+	if actorRole == "operator" {
+		res = h.DB.Delete(&models.User{}, "id IN ? AND role = 'voter'", validIDs)
+	} else {
+		res = h.DB.Delete(&models.User{}, "id IN ?", validIDs)
+	}
+
+	if res.Error != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pengguna: "+res.Error.Error(), nil)
+		return
+	}
+
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "DELETE",
+		Entity:    "user",
+		Details:   fmt.Sprintf("Menghapus %d pengguna sekaligus", res.RowsAffected),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
+	response.JSONSuccess(c, gin.H{"deleted_count": res.RowsAffected}, fmt.Sprintf("%d pengguna berhasil dihapus", res.RowsAffected))
 }

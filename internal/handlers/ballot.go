@@ -29,14 +29,16 @@ func NewBallotHandler(db *gorm.DB, rdb *redis.Client) *BallotHandler {
 }
 
 type BallotInput struct {
-	ElectionID  string `json:"election_id" binding:"required"`
-	CandidateID string `json:"candidate_id" binding:"required"`
+	ElectionID  string              `json:"election_id" binding:"required"`
+	Votes       []services.VoteItem `json:"votes"`
+	CandidateID string              `json:"candidate_id"`
+	Feedback    string              `json:"feedback"`
 }
 
 func (h *BallotHandler) CastBallot(c *gin.Context) {
 	var input BallotInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		response.JSONError(c, http.StatusBadRequest, "Data tidak valid", nil)
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: "+err.Error(), nil)
 		return
 	}
 
@@ -52,7 +54,12 @@ func (h *BallotHandler) CastBallot(c *gin.Context) {
 		return
 	}
 
-	receiptCode, err := h.Service.CastVote(c.Request.Context(), userID, input.ElectionID, input.CandidateID)
+	votes := input.Votes
+	if len(votes) == 0 && input.CandidateID != "" {
+		votes = []services.VoteItem{{CandidateID: input.CandidateID}}
+	}
+
+	receiptCode, err := h.Service.CastMultiVote(c.Request.Context(), userID, input.ElectionID, votes, input.Feedback)
 	if err != nil {
 		statusCode := http.StatusBadRequest
 		if strings.Contains(err.Error(), "gagal") {
@@ -70,10 +77,14 @@ func (h *BallotHandler) CastBallot(c *gin.Context) {
 
 func (h *BallotHandler) GetBallots(c *gin.Context) {
 	var ballots []models.Ballot
-	query := h.DB.Preload("Election").Preload("Candidate").Preload("Batch")
+	query := h.DB.Preload("Election").Preload("Question").Preload("Candidate").Preload("Batch")
 
 	if electionID := strings.TrimSpace(c.Query("election_id")); electionID != "" {
 		query = query.Where("election_id = ?", electionID)
+	}
+
+	if questionID := strings.TrimSpace(c.Query("question_id")); questionID != "" {
+		query = query.Where("question_id = ?", questionID)
 	}
 
 	if candidateID := strings.TrimSpace(c.Query("candidate_id")); candidateID != "" {
@@ -93,9 +104,12 @@ func (h *BallotHandler) GetBallots(c *gin.Context) {
 }
 
 func (h *BallotHandler) GetResults(c *gin.Context) {
-	electionID := c.Param("election_id")
+	electionID := c.Param("id")
 	if electionID == "" {
-		response.JSONError(c, http.StatusBadRequest, "election_id diperlukan", nil)
+		electionID = c.Param("election_id")
+	}
+	if electionID == "" {
+		response.JSONError(c, http.StatusBadRequest, "id pemilihan diperlukan", nil)
 		return
 	}
 
@@ -113,6 +127,24 @@ func (h *BallotHandler) GetResults(c *gin.Context) {
 			candidateIDStr := strings.TrimPrefix(k, "candidate:")
 			count, _ := strconv.Atoi(v)
 			parsedResults[candidateIDStr] = count
+		}
+	}
+
+	// Fallback ke PostgreSQL jika Redis kosong
+	if len(parsedResults) == 0 {
+		type ResultCount struct {
+			CandidateID string `gorm:"column:candidate_id"`
+			Count       int    `gorm:"column:count"`
+		}
+		var counts []ResultCount
+		h.DB.Model(&models.Ballot{}).
+			Select("candidate_id, count(*) as count").
+			Where("election_id = ?", electionID).
+			Group("candidate_id").
+			Scan(&counts)
+
+		for _, item := range counts {
+			parsedResults[item.CandidateID] = item.Count
 		}
 	}
 

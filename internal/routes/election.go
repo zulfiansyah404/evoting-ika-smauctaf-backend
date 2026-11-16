@@ -17,4 +17,5 @@ func ElectionRoutes(public *gin.RouterGroup, admin *gin.RouterGroup, h *handlers
 	admin.PUT("/elections/:id", h.UpdateElection)
 	admin.PUT("/elections/:id/complete", h.CompleteElection)
 	admin.DELETE("/elections/:id", h.DeleteElection)
+	admin.POST("/elections/bulk-delete", h.BulkDeleteElections)
 }

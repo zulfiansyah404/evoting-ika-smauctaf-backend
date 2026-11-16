@@ -8,15 +8,18 @@ import (
 )
 
 type Ballot struct {
-	ID          string    `gorm:"primaryKey;type:uuid;default:gen_random_uuid();not null" json:"id"`
-	ElectionID  string    `gorm:"type:uuid;not null" json:"election_id"`
-	Election    Election  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:ElectionID;references:ID" json:"election"`
-	CandidateID string    `gorm:"type:uuid;not null" json:"candidate_id"`
-	Candidate   Candidate `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:CandidateID;references:ID" json:"candidate"`
-	BatchID     string    `gorm:"type:uuid;not null" json:"batch_id"`
-	Batch       Batch     `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:BatchID;references:ID" json:"batch"`
-	ReceiptCode string    `gorm:"unique;not null;type:varchar(255)" json:"receipt_code"`
-	Signature   string    `gorm:"not null" json:"signature"`
+	ID          string     `gorm:"primaryKey;type:uuid;default:gen_random_uuid();not null" json:"id"`
+	ElectionID  string     `gorm:"type:uuid;not null;index" json:"election_id"`
+	Election    Election   `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;foreignKey:ElectionID;references:ID" json:"election"`
+	QuestionID  *string    `gorm:"type:uuid;index" json:"question_id"`
+	Question    *Question  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;foreignKey:QuestionID;references:ID" json:"question,omitempty"`
+	CandidateID string     `gorm:"type:uuid;not null;index" json:"candidate_id"`
+	Candidate   Candidate  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;foreignKey:CandidateID;references:ID" json:"candidate"`
+	BatchID     string     `gorm:"type:uuid;not null" json:"batch_id"`
+	Batch       Batch      `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;foreignKey:BatchID;references:ID" json:"batch"`
+	ReceiptCode string     `gorm:"unique;not null;type:varchar(255)" json:"receipt_code"`
+	Signature   string     `gorm:"not null" json:"signature"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 func (b *Ballot) BeforeCreate(tx *gorm.DB) (err error) {

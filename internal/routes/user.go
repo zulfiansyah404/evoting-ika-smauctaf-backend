@@ -16,4 +16,5 @@ func UserRoutes(public *gin.RouterGroup, admin *gin.RouterGroup, h *handlers.Use
 	admin.POST("/users", h.AddMultipleUsers)
 	admin.PUT("/user/:id", h.UpdateUser)
 	admin.DELETE("/user/:id", h.DeleteUser)
+	admin.POST("/users/bulk-delete", h.BulkDeleteUsers)
 }

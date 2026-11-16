@@ -19,6 +19,8 @@ func SetupRouter(db *gorm.DB, rdb *redis.Client) *gin.Engine {
 	userHandler := handlers.NewUserHandler(db)
 	candidateHandler := handlers.NewCandidateHandler(db)
 	electionHandler := handlers.NewElectionHandler(db)
+	questionHandler := handlers.NewQuestionHandler(db)
+	feedbackHandler := handlers.NewFeedbackHandler(db)
 	batchHandler := handlers.NewBatchHandler(db)
 	ballotHandler := handlers.NewBallotHandler(db, rdb)
 	auditHandler := handlers.NewAuditHandler(db)
@@ -26,16 +28,22 @@ func SetupRouter(db *gorm.DB, rdb *redis.Client) *gin.Engine {
 	// 2. Buat Base Grouping
 	api := r.Group("/api")
 
-	// Grup Admin (dengan middleware)
-	admin := api.Group("/admin")
-	admin.Use(middleware.RequireAdmin())
+	// Grup Khusus Admin (Akses Penuh)
+	adminStrict := api.Group("/admin")
+	adminStrict.Use(middleware.RequireAdmin())
+
+	// Grup Bersama (Admin & Operator Voter)
+	adminOperator := api.Group("/admin")
+	adminOperator.Use(middleware.RequireAdminOrOperator())
 
 	// 3. Panggil dan daftarkan rute dari masing-masing file
-	UserRoutes(api, admin, userHandler)
-	CandidateRoutes(api, admin, candidateHandler)
-	ElectionRoutes(api, admin, electionHandler)
-	BatchRoutes(api, admin, batchHandler)
-	BallotRoutes(api, admin, ballotHandler)
-	AuditRoutes(admin, auditHandler)
+	UserRoutes(api, adminOperator, userHandler)
+	BatchRoutes(api, adminOperator, adminStrict, batchHandler)
+	CandidateRoutes(api, adminStrict, candidateHandler)
+	ElectionRoutes(api, adminStrict, electionHandler)
+	QuestionRoutes(api, adminStrict, questionHandler)
+	FeedbackRoutes(adminStrict, feedbackHandler)
+	BallotRoutes(api, adminStrict, ballotHandler)
+	AuditRoutes(adminStrict, auditHandler)
 	return r
 }

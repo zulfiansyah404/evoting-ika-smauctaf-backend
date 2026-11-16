@@ -72,3 +72,29 @@ func RequireAdmin() gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+func RequireRoles(roles ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := extractClaims(c)
+		if !ok {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Token tidak valid"})
+			return
+		}
+
+		setAuthContext(c, claims)
+		userRole, _ := claims["role"].(string)
+
+		for _, r := range roles {
+			if userRole == r {
+				c.Next()
+				return
+			}
+		}
+
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Akses ditolak, Anda tidak memiliki izin untuk tindakan ini"})
+	}
+}
+
+func RequireAdminOrOperator() gin.HandlerFunc {
+	return RequireRoles("admin", "operator")
+}

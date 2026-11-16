@@ -48,10 +48,10 @@ func (u *User) BeforeCreate(tx *gorm.DB) (err error) {
 	}
 
 	// 1. Validasi relasi Batch berdasarkan Role
-	if u.Role != "admin" && (u.IDBatch == nil || strings.TrimSpace(*u.IDBatch) == "") {
+	if u.Role != "admin" && u.Role != "operator" && (u.IDBatch == nil || strings.TrimSpace(*u.IDBatch) == "") {
 		return gorm.ErrInvalidData
 	}
-	if u.Role == "admin" {
+	if u.Role == "admin" || u.Role == "operator" {
 		u.IDBatch = nil
 	}
 

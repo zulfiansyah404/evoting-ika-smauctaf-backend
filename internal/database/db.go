@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"evoting-ika-smauctaf-backend/internal/models"
@@ -35,11 +36,49 @@ func InitDB() *gorm.DB {
 		&models.Batch{},
 		&models.User{},
 		&models.Election{},
+		&models.Question{},
 		&models.Candidate{},
+		&models.Feedback{},
 		&models.Ballot{},
 		&models.VoterLog{},
 		&models.AuditLog{},
 	)
+
+	// Penyesuaian constraint skema fleksibel jika database sudah ada sebelumnya
+	_ = db.Exec("ALTER TABLE candidates ALTER COLUMN id_user DROP NOT NULL;").Error
+	_ = db.Exec("DROP INDEX IF EXISTS idx_election_user;").Error
+	_ = db.Exec("ALTER TABLE elections DROP CONSTRAINT IF EXISTS uni_elections_name;").Error
+
+	// Migrasi data lama: Pastikan setiap election memiliki minimal satu question default
+	var existingElections []models.Election
+	if err := db.Find(&existingElections).Error; err == nil {
+		for _, el := range existingElections {
+			var qCount int64
+			db.Model(&models.Question{}).Where("id_election = ?", el.ID).Count(&qCount)
+			if qCount == 0 {
+				qTitle := el.Question
+				if strings.TrimSpace(qTitle) == "" {
+					qTitle = el.Name
+				}
+				defaultQ := models.Question{
+					ID:          uuid.NewString(),
+					IDElection:  el.ID,
+					Title:       qTitle,
+					Description: el.Description,
+					OrderNumber: 1,
+					IsRequired:  true,
+				}
+				if err := db.Create(&defaultQ).Error; err == nil {
+					_ = db.Model(&models.Candidate{}).
+						Where("id_election = ? AND (id_question IS NULL OR id_question = '')", el.ID).
+						Update("id_question", defaultQ.ID).Error
+					_ = db.Model(&models.Ballot{}).
+						Where("election_id = ? AND (question_id IS NULL OR question_id = '')", el.ID).
+						Update("question_id", defaultQ.ID).Error
+				}
+			}
+		}
+	}
 
 	if err != nil {
 		log.Printf("Peringatan Migrate: %v", err)

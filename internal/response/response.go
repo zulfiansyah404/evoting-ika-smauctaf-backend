@@ -35,6 +35,27 @@ func JSONSuccess(c *gin.Context, data interface{}, msg string) {
     })
 }
 
+type PaginationMeta struct {
+    Page       int   `json:"page"`
+    Limit      int   `json:"limit"`
+    Total      int64 `json:"total"`
+    TotalPages int   `json:"total_pages"`
+}
+
+func JSONPaginated(c *gin.Context, data interface{}, meta PaginationMeta, msg string) {
+    if msg == "" {
+        msg = "ok"
+    }
+    writeJSON(c, http.StatusOK, Response{
+        Status:    "success",
+        Code:      http.StatusOK,
+        Message:   msg,
+        Data:      data,
+        Meta:      meta,
+        Timestamp: time.Now().UTC().Format(time.RFC3339),
+    })
+}
+
 func JSONCreated(c *gin.Context, data interface{}, msg string) {
     if msg == "" {
         msg = "created"

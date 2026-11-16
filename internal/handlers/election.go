@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"evoting-ika-smauctaf-backend/internal/models"
@@ -26,17 +29,25 @@ func NewElectionHandler(db *gorm.DB) *ElectionHandler {
 }
 
 type ElectionInput struct {
-	Name        string    `json:"name" binding:"required"`
-	Description string    `json:"description"`
-	StartTime   time.Time `json:"start_time" binding:"required"`
-	EndTime     time.Time `json:"end_time" binding:"required"`
-	Status      string    `json:"status"`
+	Name           string    `json:"name" binding:"required"`
+	Question       string    `json:"question"`
+	Description    string    `json:"description"`
+	ImageURL       string    `json:"image_url"`
+	StartTime      time.Time `json:"start_time" binding:"required"`
+	EndTime        time.Time `json:"end_time" binding:"required"`
+	Status         string    `json:"status"`
+	EnableFeedback *bool     `json:"enable_feedback"`
+	FeedbackPrompt string    `json:"feedback_prompt"`
 }
 
 /* Function 1: Get Public Elections (hanya active dan complete) */
 func (h *ElectionHandler) GetElections(c *gin.Context) {
 	var elections []models.Election
-	query := h.DB.Where("status IN ?", []string{models.ElectionStatusActive, models.ElectionStatusComplete})
+	query := h.DB.Preload("Questions", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_number ASC, created_at ASC")
+	}).Preload("Questions.Candidates", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_number ASC, id ASC")
+	}).Where("status IN ?", []string{models.ElectionStatusActive, models.ElectionStatusComplete})
 
 	if status := c.Query("status"); status != "" {
 		query = query.Where("status = ?", status)
@@ -44,10 +55,10 @@ func (h *ElectionHandler) GetElections(c *gin.Context) {
 
 	if search := c.Query("search"); search != "" {
 		term := "%" + search + "%"
-		query = query.Where("name ILIKE ? OR description ILIKE ?", term, term)
+		query = query.Where("name ILIKE ? OR description ILIKE ? OR question ILIKE ?", term, term, term)
 	} else if q := c.Query("q"); q != "" {
 		term := "%" + q + "%"
-		query = query.Where("name ILIKE ? OR description ILIKE ?", term, term)
+		query = query.Where("name ILIKE ? OR description ILIKE ? OR question ILIKE ?", term, term, term)
 	}
 
 	if err := query.Order("id ASC").Find(&elections).Error; err != nil {
@@ -60,7 +71,11 @@ func (h *ElectionHandler) GetElections(c *gin.Context) {
 /* Function 2: Get Admin Elections (semua termasuk inactive) */
 func (h *ElectionHandler) GetAdminElections(c *gin.Context) {
 	var elections []models.Election
-	query := h.DB.Model(&models.Election{})
+	query := h.DB.Model(&models.Election{}).Preload("Questions", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_number ASC, created_at ASC")
+	}).Preload("Questions.Candidates", func(db *gorm.DB) *gorm.DB {
+		return db.Order("order_number ASC, id ASC")
+	})
 
 	if status := c.Query("status"); status != "" {
 		query = query.Where("status = ?", status)
@@ -68,17 +83,61 @@ func (h *ElectionHandler) GetAdminElections(c *gin.Context) {
 
 	if search := c.Query("search"); search != "" {
 		term := "%" + search + "%"
-		query = query.Where("name ILIKE ? OR description ILIKE ?", term, term)
+		query = query.Where("name ILIKE ? OR description ILIKE ? OR question ILIKE ?", term, term, term)
 	} else if q := c.Query("q"); q != "" {
 		term := "%" + q + "%"
-		query = query.Where("name ILIKE ? OR description ILIKE ?", term, term)
+		query = query.Where("name ILIKE ? OR description ILIKE ? OR question ILIKE ?", term, term, term)
 	}
 
-	if err := query.Order("id ASC").Find(&elections).Error; err != nil {
+	pageStr := c.Query("page")
+	limitStr := c.Query("limit")
+	allStr := c.Query("all")
+
+	// If no pagination params or all=true, return all (backward-compatible)
+	if allStr == "true" || (pageStr == "" && limitStr == "") {
+		if err := query.Order("id ASC").Find(&elections).Error; err != nil {
+			response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil pemilihan admin", nil)
+			return
+		}
+		response.JSONSuccess(c, elections, "")
+		return
+	}
+
+	page := 1
+	if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
+		page = p
+	}
+	limit := 10
+	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+		limit = l
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset := (page - 1) * limit
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghitung total data pemilihan", nil)
+		return
+	}
+
+	totalPages := int(math.Ceil(float64(total) / float64(limit)))
+	if totalPages == 0 {
+		totalPages = 1
+	}
+
+	if err := query.Order("id ASC").Limit(limit).Offset(offset).Find(&elections).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil pemilihan admin", nil)
 		return
 	}
-	response.JSONSuccess(c, elections, "")
+
+	response.JSONPaginated(c, elections, response.PaginationMeta{
+		Page:       page,
+		Limit:      limit,
+		Total:      total,
+		TotalPages: totalPages,
+	}, "")
 }
 
 /* Function 3: Add Election */
@@ -117,18 +176,42 @@ func (h *ElectionHandler) AddElection(c *gin.Context) {
 		return
 	}
 
+	question := input.Question
+	if question == "" {
+		question = input.Name
+	}
+
+	enableFeedback := false
+	if input.EnableFeedback != nil {
+		enableFeedback = *input.EnableFeedback
+	}
+
 	newElection := models.Election{
-		Name:        input.Name,
-		Description: input.Description,
-		StartTime:   input.StartTime,
-		EndTime:     input.EndTime,
-		Status:      status,
+		Name:           input.Name,
+		Question:       question,
+		Description:    input.Description,
+		ImageURL:       input.ImageURL,
+		StartTime:      input.StartTime,
+		EndTime:        input.EndTime,
+		Status:         status,
+		EnableFeedback: enableFeedback,
+		FeedbackPrompt: input.FeedbackPrompt,
 	}
 
 	if err := h.DB.Create(&newElection).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat pemilihan: "+err.Error(), nil)
 		return
 	}
+
+	// Otomatis buat pertanyaan awal untuk pemilihan ini
+	initialQ := models.Question{
+		IDElection:  newElection.ID,
+		Title:       question,
+		Description: input.Description,
+		OrderNumber: 1,
+		IsRequired:  true,
+	}
+	_ = h.DB.Create(&initialQ).Error
 
 	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
@@ -209,11 +292,24 @@ func (h *ElectionHandler) UpdateElection(c *gin.Context) {
 		return
 	}
 
+	question := input.Question
+	if question == "" {
+		question = input.Name
+	}
+
 	election.Name = input.Name
+	election.Question = question
 	election.Description = input.Description
+	election.ImageURL = input.ImageURL
 	election.StartTime = input.StartTime
 	election.EndTime = input.EndTime
 	election.Status = targetStatus
+	if input.EnableFeedback != nil {
+		election.EnableFeedback = *input.EnableFeedback
+	}
+	if input.FeedbackPrompt != "" {
+		election.FeedbackPrompt = input.FeedbackPrompt
+	}
 
 	if err := h.DB.Save(&election).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui pemilihan: "+err.Error(), nil)
@@ -292,7 +388,15 @@ func (h *ElectionHandler) DeleteElection(c *gin.Context) {
 		if err := tx.Where("id_election = ?", id).Delete(&models.Candidate{}).Error; err != nil {
 			return err
 		}
-		// 4. Hapus election
+		// 4. Hapus pertanyaan di election ini
+		if err := tx.Where("id_election = ?", id).Delete(&models.Question{}).Error; err != nil {
+			return err
+		}
+		// 5. Hapus feedback di election ini
+		if err := tx.Where("election_id = ?", id).Delete(&models.Feedback{}).Error; err != nil {
+			return err
+		}
+		// 6. Hapus election
 		if err := tx.Delete(&models.Election{}, "id = ?", id).Error; err != nil {
 			return err
 		}
@@ -317,4 +421,75 @@ func (h *ElectionHandler) DeleteElection(c *gin.Context) {
 	})
 
 	response.JSONSuccess(c, nil, "Pemilihan berhasil dihapus")
+}
+
+/* Function 7: Bulk Delete Elections */
+func (h *ElectionHandler) BulkDeleteElections(c *gin.Context) {
+	var input BulkDeleteInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: daftar ID diperlukan", nil)
+		return
+	}
+
+	var validIDs []string
+	for _, id := range input.IDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed != "" {
+			validIDs = append(validIDs, trimmed)
+		}
+	}
+
+	if len(validIDs) == 0 {
+		response.JSONError(c, http.StatusBadRequest, "Tidak ada ID pemilihan yang valid", nil)
+		return
+	}
+
+	var rowsAffected int64
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		// 1. Hapus ballots terkait pemilihan-pemilihan ini
+		if err := tx.Where("election_id IN ?", validIDs).Delete(&models.Ballot{}).Error; err != nil {
+			return err
+		}
+		// 2. Hapus voter logs terkait pemilihan-pemilihan ini
+		if err := tx.Where("election_id IN ?", validIDs).Delete(&models.VoterLog{}).Error; err != nil {
+			return err
+		}
+		// 3. Hapus kandidat terkait pemilihan-pemilihan ini
+		if err := tx.Where("id_election IN ?", validIDs).Delete(&models.Candidate{}).Error; err != nil {
+			return err
+		}
+		// 4. Hapus pertanyaan terkait
+		if err := tx.Where("id_election IN ?", validIDs).Delete(&models.Question{}).Error; err != nil {
+			return err
+		}
+		// 5. Hapus feedback terkait
+		if err := tx.Where("election_id IN ?", validIDs).Delete(&models.Feedback{}).Error; err != nil {
+			return err
+		}
+		// 6. Hapus pemilihan
+		res := tx.Where("id IN ?", validIDs).Delete(&models.Election{})
+		if res.Error != nil {
+			return res.Error
+		}
+		rowsAffected = res.RowsAffected
+		return nil
+	})
+
+	if err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pemilihan: "+err.Error(), nil)
+		return
+	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "DELETE",
+		Entity:    "election",
+		Details:   fmt.Sprintf("Menghapus %d pemilihan sekaligus beserta relasinya", rowsAffected),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
+	response.JSONSuccess(c, gin.H{"deleted_count": rowsAffected}, fmt.Sprintf("%d pemilihan berhasil dihapus", rowsAffected))
 }

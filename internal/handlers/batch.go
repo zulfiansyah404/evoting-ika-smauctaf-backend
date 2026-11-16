@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"evoting-ika-smauctaf-backend/internal/models"
 	"evoting-ika-smauctaf-backend/internal/response"
@@ -46,11 +49,55 @@ func (h *BatchHandler) GetBatches(c *gin.Context) {
 		query = query.Where("name ILIKE ? OR CAST(number AS TEXT) ILIKE ? OR branch ILIKE ?", term, term, term)
 	}
 
-	if err := query.Order("number ASC").Find(&batches).Error; err != nil {
+	pageStr := c.Query("page")
+	limitStr := c.Query("limit")
+	allStr := c.Query("all")
+
+	// If no pagination params or all=true, return all (backward-compatible for dropdowns)
+	if allStr == "true" || (pageStr == "" && limitStr == "") {
+		if err := query.Order("number ASC").Find(&batches).Error; err != nil {
+			response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil batch", nil)
+			return
+		}
+		response.JSONSuccess(c, batches, "")
+		return
+	}
+
+	page := 1
+	if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
+		page = p
+	}
+	limit := 10
+	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+		limit = l
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset := (page - 1) * limit
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghitung total data batch", nil)
+		return
+	}
+
+	totalPages := int(math.Ceil(float64(total) / float64(limit)))
+	if totalPages == 0 {
+		totalPages = 1
+	}
+
+	if err := query.Order("number ASC").Limit(limit).Offset(offset).Find(&batches).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil batch", nil)
 		return
 	}
-	response.JSONSuccess(c, batches, "")
+
+	response.JSONPaginated(c, batches, response.PaginationMeta{
+		Page:       page,
+		Limit:      limit,
+		Total:      total,
+		TotalPages: totalPages,
+	}, "")
 }
 
 /* Function 2: Add Batch */
@@ -195,4 +242,49 @@ func (h *BatchHandler) DeleteBatch(c *gin.Context) {
 	})
 
 	response.JSONSuccess(c, nil, "Batch dihapus")
+}
+
+/* Function 5: Bulk Delete Batches */
+func (h *BatchHandler) BulkDeleteBatches(c *gin.Context) {
+	var input BulkDeleteInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		response.JSONError(c, http.StatusBadRequest, "Data tidak valid: daftar ID diperlukan", nil)
+		return
+	}
+
+	var validIDs []string
+	for _, id := range input.IDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed != "" {
+			validIDs = append(validIDs, trimmed)
+		}
+	}
+
+	if len(validIDs) == 0 {
+		response.JSONError(c, http.StatusBadRequest, "Tidak ada ID angkatan yang valid", nil)
+		return
+	}
+
+	res := h.DB.Delete(&models.Batch{}, "id IN ?", validIDs)
+	if res.Error != nil {
+		if strings.Contains(res.Error.Error(), "foreign key") || strings.Contains(res.Error.Error(), "violates foreign key constraint") {
+			response.JSONError(c, http.StatusConflict, "Beberapa angkatan tidak dapat dihapus karena masih memiliki pengguna/alumni yang terdaftar", nil)
+			return
+		}
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus angkatan: "+res.Error.Error(), nil)
+		return
+	}
+
+	actorID, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    actorID,
+		UserRole:  actorRole,
+		Action:    "DELETE",
+		Entity:    "batch",
+		Details:   fmt.Sprintf("Menghapus %d angkatan sekaligus", res.RowsAffected),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
+	response.JSONSuccess(c, gin.H{"deleted_count": res.RowsAffected}, fmt.Sprintf("%d angkatan berhasil dihapus", res.RowsAffected))
 }
