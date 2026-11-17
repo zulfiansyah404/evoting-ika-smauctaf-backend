@@ -109,15 +109,17 @@ func (h *BatchHandler) AddBatch(c *gin.Context) {
 		return
 	}
 
+	newBatch.Name = strings.TrimSpace(newBatch.Name)
+
 	// Cek isi dari branch, hanya boleh "Deli Serdang" atau "Sukoharjo"
 	if !isValidBranch(newBatch.Branch) {
 		response.JSONError(c, http.StatusBadRequest, "Branch hanya boleh diisi 'Deli Serdang' atau 'Sukoharjo'", nil)
 		return
 	}
 
-	// Cek apakah batch dengan nama yang sama sudah ada
+	// Cek apakah batch dengan nama yang sama sudah ada (case-insensitive)
 	var existingBatch models.Batch
-	if err := h.DB.Where("name = ?", newBatch.Name).First(&existingBatch).Error; err == nil {
+	if err := h.DB.Where("LOWER(name) = LOWER(?)", newBatch.Name).First(&existingBatch).Error; err == nil {
 		response.JSONError(c, http.StatusConflict, "Batch dengan nama yang sama sudah ada", nil)
 		return
 	}
@@ -158,15 +160,17 @@ func (h *BatchHandler) AddMultipleBatches(c *gin.Context) {
 	}
 
 	for _, newBatch := range newBatches {
+		newBatch.Name = strings.TrimSpace(newBatch.Name)
+
 		// Cek isi dari branch, hanya boleh "Deli Serdang" atau "Sukoharjo"
 		if !isValidBranch(newBatch.Branch) {
 			response.JSONError(c, http.StatusBadRequest, "Branch hanya boleh diisi 'Deli Serdang' atau 'Sukoharjo'", nil)
 			return
 		}
 
-		// Cek apakah batch dengan nama yang sama sudah ada
+		// Cek apakah batch dengan nama yang sama sudah ada (case-insensitive)
 		var existingBatch models.Batch
-		if err := h.DB.Where("name = ?", newBatch.Name).First(&existingBatch).Error; err == nil {
+		if err := h.DB.Where("LOWER(name) = LOWER(?)", newBatch.Name).First(&existingBatch).Error; err == nil {
 			response.JSONError(c, http.StatusConflict, "Batch dengan nama yang sama sudah ada", nil)
 			return
 		}
@@ -205,7 +209,27 @@ func (h *BatchHandler) UpdateBatch(c *gin.Context) {
 		return
 	}
 
-	h.DB.Save(&batch)
+	batch.Name = strings.TrimSpace(batch.Name)
+	if !isValidBranch(batch.Branch) {
+		response.JSONError(c, http.StatusBadRequest, "Branch hanya boleh diisi 'Deli Serdang' atau 'Sukoharjo'", nil)
+		return
+	}
+
+	// Cek apakah ada batch lain dengan nama yang sama (case-insensitive)
+	var existingBatch models.Batch
+	if err := h.DB.Where("LOWER(name) = LOWER(?) AND id <> ?", batch.Name, id).First(&existingBatch).Error; err == nil {
+		response.JSONError(c, http.StatusConflict, "Batch dengan nama yang sama sudah ada", nil)
+		return
+	}
+
+	if err := h.DB.Save(&batch).Error; err != nil {
+		if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "UNIQUE constraint") {
+			response.JSONError(c, http.StatusConflict, "Batch dengan nama yang sama sudah ada", nil)
+			return
+		}
+		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui batch", nil)
+		return
+	}
 
 	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{

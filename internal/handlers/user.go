@@ -40,12 +40,13 @@ type LoginInput struct {
 }
 
 type UserInput struct {
-	Name     string  `json:"name" binding:"required"`
-	Email    *string `json:"email"`
-	Password string  `json:"password" binding:"required"`
-	IDBatch  *string `json:"id_batch"`
-	Number   *string `json:"number"`
-	Role     string  `json:"role"`
+	Name      string  `json:"name" binding:"required"`
+	Email     *string `json:"email"`
+	Password  string  `json:"password" binding:"required"`
+	IDBatch   *string `json:"id_batch"`
+	NameBatch *string `json:"name_batch"`
+	Number    *string `json:"number"`
+	Role      string  `json:"role"`
 }
 
 type UpdateUserInput struct {
@@ -152,17 +153,12 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 
 	var idBatchPtr *string
 	if role == "voter" {
-		if input.IDBatch == nil || strings.TrimSpace(*input.IDBatch) == "" {
-			response.JSONError(c, http.StatusBadRequest, "ID Angkatan wajib diisi untuk voter", nil)
+		resolvedID, err := h.resolveVoterBatchID(input)
+		if err != nil {
+			response.JSONError(c, http.StatusBadRequest, err.Error(), nil)
 			return
 		}
-		cleanBatchID := strings.TrimSpace(*input.IDBatch)
-		var batch models.Batch
-		if err := h.DB.First(&batch, "id = ?", cleanBatchID).Error; err != nil {
-			response.JSONError(c, http.StatusBadRequest, "Batch dengan ID yang diberikan tidak ditemukan", nil)
-			return
-		}
-		idBatchPtr = &cleanBatchID
+		idBatchPtr = resolvedID
 	}
 
 	if emailPtr != nil {
@@ -247,17 +243,12 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 
 		var idBatchPtr *string
 		if role == "voter" {
-			if input.IDBatch == nil || strings.TrimSpace(*input.IDBatch) == "" {
-				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: ID Angkatan wajib diisi untuk voter", i+1), nil)
+			resolvedID, err := h.resolveVoterBatchID(input)
+			if err != nil {
+				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: %s", i+1, err.Error()), nil)
 				return
 			}
-			cleanBatchID := strings.TrimSpace(*input.IDBatch)
-			var batch models.Batch
-			if err := h.DB.First(&batch, "id = ?", cleanBatchID).Error; err != nil {
-				response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: Batch dengan ID %s tidak ditemukan", i+1, cleanBatchID), nil)
-				return
-			}
-			idBatchPtr = &cleanBatchID
+			idBatchPtr = resolvedID
 		}
 
 		if emailPtr != nil {
@@ -303,6 +294,28 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 	})
 
 	response.JSONCreated(c, nil, "Users dibuat")
+}
+
+func (h *UserHandler) resolveVoterBatchID(input UserInput) (*string, error) {
+	if input.NameBatch != nil && strings.TrimSpace(*input.NameBatch) != "" {
+		cleanName := strings.TrimSpace(*input.NameBatch)
+		var batch models.Batch
+		if err := h.DB.Where("LOWER(name) = LOWER(?)", cleanName).First(&batch).Error; err != nil {
+			return nil, fmt.Errorf("Batch dengan nama '%s' tidak ditemukan", cleanName)
+		}
+		return &batch.ID, nil
+	}
+
+	if input.IDBatch != nil && strings.TrimSpace(*input.IDBatch) != "" {
+		cleanBatchID := strings.TrimSpace(*input.IDBatch)
+		var batch models.Batch
+		if err := h.DB.First(&batch, "id = ?", cleanBatchID).Error; err != nil {
+			return nil, fmt.Errorf("Batch dengan ID %s tidak ditemukan", cleanBatchID)
+		}
+		return &batch.ID, nil
+	}
+
+	return nil, fmt.Errorf("Nama Angkatan (name_batch) wajib diisi untuk voter")
 }
 
 /* Function 3: Get Users */
