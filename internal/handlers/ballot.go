@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -95,7 +97,7 @@ func (h *BallotHandler) GetBallots(c *gin.Context) {
 		query = query.Where("batch_id = ?", batchID)
 	}
 
-	if err := query.Find(&ballots).Error; err != nil {
+	if err := query.Order("id ASC").Find(&ballots).Error; err != nil {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil ballot", nil)
 		return
 	}
@@ -104,6 +106,14 @@ func (h *BallotHandler) GetBallots(c *gin.Context) {
 }
 
 func (h *BallotHandler) GetResults(c *gin.Context) {
+	h.getResults(c, true)
+}
+
+func (h *BallotHandler) GetAdminResults(c *gin.Context) {
+	h.getResults(c, false)
+}
+
+func (h *BallotHandler) getResults(c *gin.Context, publicOnly bool) {
 	electionID := c.Param("id")
 	if electionID == "" {
 		electionID = c.Param("election_id")
@@ -113,11 +123,30 @@ func (h *BallotHandler) GetResults(c *gin.Context) {
 		return
 	}
 
-	statsKey := "election:" + electionID + ":stats"
-	results, err := h.Redis.HGetAll(c.Request.Context(), statsKey).Result()
-	if err != nil && err != redis.Nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil statistik", nil)
+	var election models.Election
+	if err := h.DB.First(&election, "id = ?", electionID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.JSONError(c, http.StatusNotFound, "Pemilihan tidak ditemukan", nil)
+			return
+		}
+		response.JSONError(c, http.StatusInternalServerError, "Gagal memeriksa data pemilihan", nil)
 		return
+	}
+
+	if publicOnly && !isPublicElectionStatus(election.Status) {
+		response.JSONError(c, http.StatusForbidden, "Hasil pemilihan belum tersedia untuk publik", nil)
+		return
+	}
+
+	statsKey := electionStatsKey(electionID)
+	var results map[string]string
+	if h.Redis != nil {
+		var err error
+		results, err = h.Redis.HGetAll(c.Request.Context(), statsKey).Result()
+		if err != nil && err != redis.Nil {
+			response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil statistik", nil)
+			return
+		}
 	}
 
 	// Parsing keys "candidate:X" -> count
@@ -149,4 +178,46 @@ func (h *BallotHandler) GetResults(c *gin.Context) {
 	}
 
 	response.JSONSuccess(c, parsedResults, "Statistik real-time")
+}
+
+func isPublicElectionStatus(status string) bool {
+	return status == models.ElectionStatusActive || status == models.ElectionStatusComplete
+}
+
+func electionStatsKey(electionID string) string {
+	return "election:" + electionID + ":stats"
+}
+
+func candidateStatsField(candidateID string) string {
+	return "candidate:" + candidateID
+}
+
+func clearElectionStatsCache(ctx context.Context, rdb *redis.Client, electionIDs ...string) {
+	if rdb == nil || len(electionIDs) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(electionIDs))
+	for _, id := range electionIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			keys = append(keys, electionStatsKey(trimmed))
+		}
+	}
+	if len(keys) > 0 {
+		_ = rdb.Del(ctx, keys...).Err()
+	}
+}
+
+func removeCandidateStatsFields(ctx context.Context, rdb *redis.Client, electionID string, candidateIDs ...string) {
+	if rdb == nil || strings.TrimSpace(electionID) == "" || len(candidateIDs) == 0 {
+		return
+	}
+	fields := make([]string, 0, len(candidateIDs))
+	for _, cid := range candidateIDs {
+		if trimmed := strings.TrimSpace(cid); trimmed != "" {
+			fields = append(fields, candidateStatsField(trimmed))
+		}
+	}
+	if len(fields) > 0 {
+		_ = rdb.HDel(ctx, electionStatsKey(electionID), fields...).Err()
+	}
 }

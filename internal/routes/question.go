@@ -11,7 +11,7 @@ func QuestionRoutes(public *gin.RouterGroup, adminStrict *gin.RouterGroup, h *ha
 	public.GET("/elections/:id/questions", h.GetQuestionsByElection)
 
 	// Admin dapat mengelola pertanyaan
-	adminStrict.GET("/questions/:id", h.GetQuestionsByElection)
+	adminStrict.GET("/questions/:id", h.GetAdminQuestionsByElection)
 	adminStrict.POST("/question", h.AddQuestion)
 	adminStrict.PUT("/question/:id", h.UpdateQuestion)
 	adminStrict.DELETE("/question/:id", h.DeleteQuestion)

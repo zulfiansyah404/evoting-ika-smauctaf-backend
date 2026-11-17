@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -16,9 +17,18 @@ func extractClaims(c *gin.Context) (jwt.MapClaims, bool) {
 	}
 
 	tokenString := strings.TrimPrefix(authHeader, "Bearer ")
-	secret := []byte(os.Getenv("JWT_SECRET"))
+	rawSecret := os.Getenv("JWT_SECRET")
+	if rawSecret == "" {
+		return nil, false
+	}
+	secret := []byte(rawSecret)
 
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+		// Validasi eksplisit algoritma signing HMAC (HS256, HS384, HS512)
+		// Mencegah Algorithm Confusion Attack (misal: alg: none atau asymmetric key confusion)
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("algoritma signing tidak valid: %v", token.Header["alg"])
+		}
 		return secret, nil
 	})
 	if err != nil || !token.Valid {

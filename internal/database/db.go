@@ -1,12 +1,12 @@
 package database
 
 import (
-	"fmt"
 	"log"
 	"os"
 	"strings"
 	"time"
 
+	"evoting-ika-smauctaf-backend/internal/config"
 	"evoting-ika-smauctaf-backend/internal/models"
 
 	"github.com/google/uuid"
@@ -18,9 +18,10 @@ import (
 func InitDB() *gorm.DB {
 	godotenv.Load()
 
-	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=disable",
-		os.Getenv("DB_HOST"), os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"),
-		os.Getenv("DB_NAME"), os.Getenv("DB_PORT"))
+	dsn, err := config.BuildPostgresDSN()
+	if err != nil {
+		log.Fatalf("Konfigurasi database tidak valid: %v", err)
+	}
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -99,14 +100,20 @@ func InitDB() *gorm.DB {
 		adminEmail = "admin@smauctaf.sch.id"
 	}
 	if err := db.Where("email = ?", adminEmail).First(&admin).Error; err != nil {
+		adminPassword := os.Getenv("PASSWORD_ADMIN")
+		if err := config.ValidateAdminPassword(adminPassword); err != nil {
+			log.Fatalf("[FATAL KEAMANAN] Gagal membuat admin default: %v", err)
+		}
 		admin = models.User{
 			ID:           uuid.NewString(),
 			Name:         "Administrator",
 			Email:        &adminEmail,
-			PasswordHash: os.Getenv("PASSWORD_ADMIN"),
+			PasswordHash: adminPassword,
 			Role:         "admin",
 		}
-		db.Create(&admin)
+		if err := db.Create(&admin).Error; err != nil {
+			log.Fatalf("Gagal membuat admin default: %v", err)
+		}
 		log.Println("Admin default dibuat")
 	}
 

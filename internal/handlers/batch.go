@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -271,7 +272,8 @@ func (h *BatchHandler) BulkDeleteBatches(c *gin.Context) {
 			response.JSONError(c, http.StatusConflict, "Beberapa angkatan tidak dapat dihapus karena masih memiliki pengguna/alumni yang terdaftar", nil)
 			return
 		}
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus angkatan: "+res.Error.Error(), nil)
+		log.Printf("[ERROR] Gagal menghapus batch angkatan di database: %v", res.Error)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat menghapus data angkatan", nil)
 		return
 	}
 

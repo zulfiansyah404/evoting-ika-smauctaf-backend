@@ -11,7 +11,7 @@ import (
 
 type User struct {
 	ID           string  `gorm:"primaryKey;type:uuid;default:gen_random_uuid();not null" json:"id"`
-	PasswordHash string  `gorm:"not null" json:"password"`
+	PasswordHash string  `gorm:"not null" json:"-"`
 	Role         string  `gorm:"default:'voter'" json:"role"`
 	Name         string  `gorm:"not null" json:"name"`
 	Email        *string `gorm:"uniqueIndex" json:"email"`

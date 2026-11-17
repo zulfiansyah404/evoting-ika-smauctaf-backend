@@ -13,6 +13,16 @@ import (
 	"gorm.io/gorm"
 )
 
+type seedUserItem struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Email    *string `json:"email"`
+	Number   *string `json:"number"`
+	Password string  `json:"password"`
+	Role     string  `json:"role"`
+	IDBatch  *string `json:"id_batch"`
+}
+
 func seedUsersIfEmpty(db *gorm.DB) error {
 	var count int64
 	if err := db.Model(&models.User{}).Count(&count).Error; err != nil {
@@ -30,28 +40,40 @@ func seedUsersIfEmpty(db *gorm.DB) error {
 		return nil
 	}
 
-	var users []models.User
-	if err := json.Unmarshal([]byte(seedJSON), &users); err != nil {
+	var seedItems []seedUserItem
+	if err := json.Unmarshal([]byte(seedJSON), &seedItems); err != nil {
 		return fmt.Errorf("format JSON seed user tidak valid: %w", err)
 	}
-	if len(users) == 0 {
+	if len(seedItems) == 0 {
 		return nil
 	}
 
-	for i := range users {
-		if users[i].ID == "" {
-			users[i].ID = uuid.NewString()
+	users := make([]models.User, len(seedItems))
+	for i, item := range seedItems {
+		userID := item.ID
+		if userID == "" {
+			userID = uuid.NewString()
 		}
-		hasEmail := users[i].Email != nil && strings.TrimSpace(*users[i].Email) != ""
-		hasNumber := users[i].Number != nil && strings.TrimSpace(*users[i].Number) != ""
+		hasEmail := item.Email != nil && strings.TrimSpace(*item.Email) != ""
+		hasNumber := item.Number != nil && strings.TrimSpace(*item.Number) != ""
 		if !hasEmail && !hasNumber {
 			return fmt.Errorf("user index %d harus memiliki minimal email atau nomor telepon", i)
 		}
-		if strings.TrimSpace(users[i].PasswordHash) == "" {
+		if strings.TrimSpace(item.Password) == "" {
 			return fmt.Errorf("user index %d memiliki password kosong", i)
 		}
-		if strings.TrimSpace(users[i].Role) == "" {
+		if strings.TrimSpace(item.Role) == "" {
 			return fmt.Errorf("user index %d memiliki role kosong", i)
+		}
+
+		users[i] = models.User{
+			ID:           userID,
+			Name:         item.Name,
+			Email:        item.Email,
+			Number:       item.Number,
+			PasswordHash: item.Password,
+			Role:         item.Role,
+			IDBatch:      item.IDBatch,
 		}
 	}
 

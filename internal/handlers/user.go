@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -190,7 +191,8 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 	}
 
 	if err := h.DB.Create(&user).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat user: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal membuat user di database: %v", err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat membuat pengguna", nil)
 		return
 	}
 
@@ -284,7 +286,8 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 		}
 
 		if err := h.DB.Create(&user).Error; err != nil {
-			response.JSONError(c, http.StatusInternalServerError, "Gagal membuat user: "+err.Error(), nil)
+			log.Printf("[ERROR] Gagal membuat batch user di database: %v", err)
+			response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat memproses data pengguna", nil)
 			return
 		}
 	}
@@ -493,7 +496,8 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 	}
 
 	if err := h.DB.Save(&user).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui user: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal memperbarui user ID %s di database: %v", user.ID, err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat memperbarui data pengguna", nil)
 		return
 	}
 
@@ -582,7 +586,8 @@ func (h *UserHandler) BulkDeleteUsers(c *gin.Context) {
 	}
 
 	if res.Error != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pengguna: "+res.Error.Error(), nil)
+		log.Printf("[ERROR] Gagal menghapus batch pengguna di database: %v", res.Error)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat menghapus data pengguna", nil)
 		return
 	}
 

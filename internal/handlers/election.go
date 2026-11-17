@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -13,17 +14,20 @@ import (
 	"evoting-ika-smauctaf-backend/internal/services"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
 type ElectionHandler struct {
 	DB    *gorm.DB
+	Redis *redis.Client
 	Audit *services.AuditService
 }
 
-func NewElectionHandler(db *gorm.DB) *ElectionHandler {
+func NewElectionHandler(db *gorm.DB, rdb *redis.Client) *ElectionHandler {
 	return &ElectionHandler{
 		DB:    db,
+		Redis: rdb,
 		Audit: services.NewAuditService(db),
 	}
 }
@@ -199,7 +203,8 @@ func (h *ElectionHandler) AddElection(c *gin.Context) {
 	}
 
 	if err := h.DB.Create(&newElection).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat pemilihan: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal membuat pemilihan di database: %v", err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat membuat data pemilihan", nil)
 		return
 	}
 
@@ -312,7 +317,8 @@ func (h *ElectionHandler) UpdateElection(c *gin.Context) {
 	}
 
 	if err := h.DB.Save(&election).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui pemilihan: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal memperbarui pemilihan ID %s di database: %v", election.ID, err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat memperbarui data pemilihan", nil)
 		return
 	}
 
@@ -352,7 +358,8 @@ func (h *ElectionHandler) CompleteElection(c *gin.Context) {
 
 	election.Status = models.ElectionStatusComplete
 	if err := h.DB.Save(&election).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal mengakhiri pemilihan: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal mengakhiri pemilihan ID %s di database: %v", election.ID, err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat mengakhiri pemilihan", nil)
 		return
 	}
 
@@ -404,9 +411,12 @@ func (h *ElectionHandler) DeleteElection(c *gin.Context) {
 	})
 
 	if err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pemilihan: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal menghapus pemilihan ID %s di database: %v", id, err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat menghapus data pemilihan", nil)
 		return
 	}
+
+	clearElectionStatsCache(c.Request.Context(), h.Redis, id)
 
 	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
@@ -476,9 +486,12 @@ func (h *ElectionHandler) BulkDeleteElections(c *gin.Context) {
 	})
 
 	if err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pemilihan: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal menghapus batch pemilihan di database: %v", err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat menghapus daftar pemilihan", nil)
 		return
 	}
+
+	clearElectionStatsCache(c.Request.Context(), h.Redis, validIDs...)
 
 	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{

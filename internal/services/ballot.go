@@ -10,8 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	mrand "math/rand"
+	"math/big"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,16 @@ import (
 	"gorm.io/gorm"
 )
 
-const BallotQueueKey = "ballot:queue"
+const (
+	BallotQueueKey   = "ballot:queue"
+	FeedbackQueueKey = "feedback:queue"
+
+	defaultBatchWindow   = 10 * time.Second
+	defaultBatchMaxItems = 50
+	defaultMinJitterMs   = 500
+	defaultMaxJitterMs   = 3000
+	timestampBucket      = 5 * time.Minute
+)
 
 // BallotJob merepresentasikan payload suara di Redis tanpa menyertakan identitas voter
 type BallotJob struct {
@@ -31,6 +41,13 @@ type BallotJob struct {
 	BatchID     string `json:"batch_id"`
 	ReceiptCode string `json:"receipt_code"`
 	Signature   string `json:"signature"`
+}
+
+// FeedbackJob merepresentasikan payload kritik & saran anonim di Redis tanpa identitas voter
+type FeedbackJob struct {
+	ElectionID string `json:"election_id"`
+	Content    string `json:"content"`
+	Signature  string `json:"signature"`
 }
 
 type VoteItem struct {
@@ -103,45 +120,15 @@ func (s *BallotService) CastMultiVote(ctx context.Context, userID, electionID st
 		return "", err
 	}
 
-	// Normalisasi votes: jika vote item belum memiliki QuestionID, cari dari candidate.id_question
-	normalizedVotes := make([]VoteItem, 0, len(votes))
-	answeredQuestions := make(map[string]bool)
-
-	for _, v := range votes {
-		if strings.TrimSpace(v.CandidateID) == "" {
-			continue
-		}
+	normalizedVotes, err := normalizeAndValidateVotes(votes, allQuestions, func(candidateID string) (*models.Candidate, error) {
 		var cand models.Candidate
-		if err := s.DB.WithContext(ctx).Where("id = ? AND id_election = ?", v.CandidateID, electionID).First(&cand).Error; err != nil {
-			return "", fmt.Errorf("kandidat/opsi %s tidak valid pada pemilihan ini", v.CandidateID)
+		if err := s.DB.WithContext(ctx).Where("id = ? AND id_election = ?", candidateID, electionID).First(&cand).Error; err != nil {
+			return nil, fmt.Errorf("kandidat/opsi %s tidak valid pada pemilihan ini", candidateID)
 		}
-
-		qID := v.QuestionID
-		if qID == "" && cand.IDQuestion != nil {
-			qID = *cand.IDQuestion
-		}
-		if qID == "" && len(allQuestions) > 0 {
-			qID = allQuestions[0].ID
-		}
-
-		normalizedVotes = append(normalizedVotes, VoteItem{
-			QuestionID:  qID,
-			CandidateID: v.CandidateID,
-		})
-		if qID != "" {
-			answeredQuestions[qID] = true
-		}
-	}
-
-	if len(normalizedVotes) == 0 {
-		return "", errors.New("minimal satu pilihan suara harus ditentukan")
-	}
-
-	// Validasi seluruh pertanyaan yang wajib dijawab
-	for _, q := range allQuestions {
-		if q.IsRequired && !answeredQuestions[q.ID] {
-			return "", fmt.Errorf("pertanyaan '%s' wajib dijawab", q.Title)
-		}
+		return &cand, nil
+	})
+	if err != nil {
+		return "", err
 	}
 
 	receiptCode, err := GenerateReceiptCode()
@@ -149,14 +136,45 @@ func (s *BallotService) CastMultiVote(ctx context.Context, userID, electionID st
 		return "", err
 	}
 
-	hash := sha256.Sum256([]byte(receiptCode))
-	hashedReceiptCode := hex.EncodeToString(hash[:])
+	// Siapkan seluruh payload Redis sebelum menulis VoterLog / menyentuh Redis
+	serializedJobs := make([]interface{}, 0, len(normalizedVotes))
+	for _, v := range normalizedVotes {
+		itemReceiptCode := DeriveItemReceiptCode(receiptCode, v.QuestionID)
+		signature := SignBallotJob(electionID, v.QuestionID, v.CandidateID, *user.IDBatch, itemReceiptCode)
+		job := BallotJob{
+			ElectionID:  electionID,
+			QuestionID:  v.QuestionID,
+			CandidateID: v.CandidateID,
+			BatchID:     *user.IDBatch,
+			ReceiptCode: itemReceiptCode,
+			Signature:   signature,
+		}
+		payload, err := json.Marshal(job)
+		if err != nil {
+			return "", fmt.Errorf("gagal menyiapkan payload ballot: %w", err)
+		}
+		serializedJobs = append(serializedJobs, payload)
+	}
 
-	// Catat hak suara voter ke VoterLog
+	var serializedFeedback []byte
+	cleanFeedback := strings.TrimSpace(feedback)
+	if cleanFeedback != "" && election.EnableFeedback {
+		fbJob := FeedbackJob{
+			ElectionID: electionID,
+			Content:    cleanFeedback,
+			Signature:  SignFeedbackJob(electionID, cleanFeedback),
+		}
+		serializedFeedback, err = json.Marshal(fbJob)
+		if err != nil {
+			return "", fmt.Errorf("gagal menyiapkan payload kritik dan saran: %w", err)
+		}
+	}
+
+	// Catat hak suara voter ke VoterLog dengan timestamp kasar untuk memutus korelasi waktu
 	voterLog := models.VoterLog{
 		UserID:     userID,
 		ElectionID: electionID,
-		VotedAt:    time.Now().UTC(),
+		VotedAt:    truncateTimestamp(time.Now().UTC()),
 	}
 	if err := s.DB.WithContext(ctx).Create(&voterLog).Error; err != nil {
 		if strings.Contains(err.Error(), "idx_user_election") || strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "UNIQUE constraint") {
@@ -165,41 +183,104 @@ func (s *BallotService) CastMultiVote(ctx context.Context, userID, electionID st
 		return "", fmt.Errorf("gagal mencatat status pemilih: %w", err)
 	}
 
-	// Enqueue setiap suara anonim ke Redis queue
+	// Enqueue seluruh ballot, update counter Redis, dan antrekan feedback secara atomik via TxPipeline
+	statsKey := fmt.Sprintf("election:%s:stats", electionID)
+	pipe := s.Redis.TxPipeline()
+	pipe.RPush(ctx, BallotQueueKey, serializedJobs...)
 	for _, v := range normalizedVotes {
-		signature := SignBallotJob(electionID, v.CandidateID, *user.IDBatch, hashedReceiptCode)
-		job := BallotJob{
-			ElectionID:  electionID,
-			QuestionID:  v.QuestionID,
-			CandidateID: v.CandidateID,
-			BatchID:     *user.IDBatch,
-			ReceiptCode: hashedReceiptCode,
-			Signature:   signature,
-		}
-
-		if err := s.Enqueue(ctx, job); err != nil {
-			_ = s.DB.WithContext(ctx).Where("user_id = ? AND election_id = ?", userID, electionID).Delete(&models.VoterLog{}).Error
-			return "", fmt.Errorf("gagal mengirim ballot ke antrean: %w", err)
-		}
-
-		// Real-time counter
-		statsKey := fmt.Sprintf("election:%s:stats", electionID)
 		candField := fmt.Sprintf("candidate:%s", v.CandidateID)
-		s.Redis.HIncrBy(ctx, statsKey, candField, 1)
+		pipe.HIncrBy(ctx, statsKey, candField, 1)
+	}
+	if len(serializedFeedback) > 0 {
+		pipe.RPush(ctx, FeedbackQueueKey, serializedFeedback)
 	}
 
-	// Simpan kritik & saran anonim jika diaktifkan dan ada isinya
-	cleanFeedback := strings.TrimSpace(feedback)
-	if cleanFeedback != "" && election.EnableFeedback {
-		fb := models.Feedback{
-			ElectionID: electionID,
-			Content:    cleanFeedback,
-			CreatedAt:  time.Now().UTC(),
-		}
-		_ = s.DB.WithContext(ctx).Create(&fb).Error
+	if _, err := pipe.Exec(ctx); err != nil {
+		_ = s.DB.WithContext(ctx).Where("user_id = ? AND election_id = ?", userID, electionID).Delete(&models.VoterLog{}).Error
+		return "", fmt.Errorf("gagal mengirim ballot ke antrean: %w", err)
 	}
 
 	return receiptCode, nil
+}
+
+// normalizeAndValidateVotes memvalidasi kecocokan kandidat-pertanyaan, menolak duplikasi QuestionID, dan memastikan pertanyaan wajib terjawab.
+func normalizeAndValidateVotes(
+	votes []VoteItem,
+	allQuestions []models.Question,
+	lookupCandidate func(candidateID string) (*models.Candidate, error),
+) ([]VoteItem, error) {
+	questionMap := make(map[string]models.Question, len(allQuestions))
+	for _, q := range allQuestions {
+		questionMap[q.ID] = q
+	}
+
+	normalizedVotes := make([]VoteItem, 0, len(votes))
+	answeredQuestions := make(map[string]bool)
+
+	for _, v := range votes {
+		candID := strings.TrimSpace(v.CandidateID)
+		if candID == "" {
+			continue
+		}
+		reqQID := strings.TrimSpace(v.QuestionID)
+
+		cand, err := lookupCandidate(candID)
+		if err != nil {
+			return nil, err
+		}
+
+		var qID string
+		if cand.IDQuestion != nil && strings.TrimSpace(*cand.IDQuestion) != "" {
+			candQID := strings.TrimSpace(*cand.IDQuestion)
+			if reqQID != "" && reqQID != candQID {
+				return nil, fmt.Errorf("kandidat %s tidak termasuk dalam pertanyaan %s", candID, reqQID)
+			}
+			qID = candQID
+		} else if len(allQuestions) > 0 {
+			if reqQID != "" {
+				return nil, fmt.Errorf("kandidat %s tidak terikat pada pertanyaan %s", candID, reqQID)
+			}
+			if len(allQuestions) == 1 {
+				qID = allQuestions[0].ID
+			} else {
+				return nil, fmt.Errorf("kandidat %s tidak memiliki pertanyaan yang valid", candID)
+			}
+		} else if reqQID != "" {
+			return nil, fmt.Errorf("pertanyaan %s tidak ditemukan pada pemilihan ini", reqQID)
+		}
+
+		if qID != "" {
+			if _, ok := questionMap[qID]; !ok {
+				return nil, fmt.Errorf("pertanyaan %s tidak valid pada pemilihan ini", qID)
+			}
+		}
+
+		seenKey := qID
+		if seenKey == "" {
+			seenKey = "__no_question__"
+		}
+		if answeredQuestions[seenKey] {
+			return nil, errors.New("duplikasi suara untuk pertanyaan yang sama tidak diizinkan")
+		}
+		answeredQuestions[seenKey] = true
+
+		normalizedVotes = append(normalizedVotes, VoteItem{
+			QuestionID:  qID,
+			CandidateID: candID,
+		})
+	}
+
+	if len(normalizedVotes) == 0 {
+		return nil, errors.New("minimal satu pilihan suara harus ditentukan")
+	}
+
+	for _, q := range allQuestions {
+		if q.IsRequired && !answeredQuestions[q.ID] {
+			return nil, fmt.Errorf("pertanyaan '%s' wajib dijawab", q.Title)
+		}
+	}
+
+	return normalizedVotes, nil
 }
 
 func (s *BallotService) Enqueue(ctx context.Context, job BallotJob) error {
@@ -212,60 +293,107 @@ func (s *BallotService) Enqueue(ctx context.Context, job BallotJob) error {
 
 func (s *BallotService) RunWorker(ctx context.Context) error {
 	log.Printf("ballot worker started, listening on %s", BallotQueueKey)
+	return s.runQueueWorker(ctx, BallotQueueKey, func(raw []byte) error {
+		var job BallotJob
+		if err := json.Unmarshal(raw, &job); err != nil {
+			return fmt.Errorf("invalid ballot payload: %w", err)
+		}
+		if err := s.ProcessJob(ctx, job); err != nil {
+			return fmt.Errorf("failed processing receipt %s: %w", job.ReceiptCode, err)
+		}
+		log.Printf("ballot persisted successfully for receipt %s", job.ReceiptCode)
+		return nil
+	})
+}
+
+// RunFeedbackWorker memproses antrean kritik & saran secara asinkron dengan batching, shuffle, dan jitter.
+func (s *BallotService) RunFeedbackWorker(ctx context.Context) error {
+	log.Printf("feedback worker started, listening on %s", FeedbackQueueKey)
+	return s.runQueueWorker(ctx, FeedbackQueueKey, func(raw []byte) error {
+		var job FeedbackJob
+		if err := json.Unmarshal(raw, &job); err != nil {
+			return fmt.Errorf("invalid feedback payload: %w", err)
+		}
+		if err := s.ProcessFeedbackJob(ctx, job); err != nil {
+			return fmt.Errorf("failed processing feedback for election %s: %w", job.ElectionID, err)
+		}
+		return nil
+	})
+}
+
+func (s *BallotService) runQueueWorker(ctx context.Context, queueKey string, process func([]byte) error) error {
+	minJitter, maxJitter := getWorkerJitterBounds()
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
-		var jobs []BallotJob
-		// Kumpulkan hingga 50 ballot atau tunggu maksimal 10 detik
-		for i := 0; i < 50; i++ {
-			result, err := s.Redis.BLPop(ctx, 10*time.Second, BallotQueueKey).Result()
-			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return err
-				}
-				if errors.Is(err, redis.Nil) {
-					break // Timeout tercapai, proses yang sudah terkumpul
-				}
-				log.Printf("ballot worker redis error: %v", err)
-				break
+		items, err := s.popBatch(ctx, queueKey, defaultBatchMaxItems, defaultBatchWindow)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
 			}
-			if len(result) < 2 {
-				continue
-			}
-
-			var job BallotJob
-			if err := json.Unmarshal([]byte(result[1]), &job); err != nil {
-				log.Printf("ballot worker invalid payload: %v", err)
-				continue
-			}
-			jobs = append(jobs, job)
+			log.Printf("worker (%s) redis error: %v", queueKey, err)
+			continue
 		}
-
-		if len(jobs) == 0 {
+		if len(items) == 0 {
 			continue
 		}
 
-		// Acak urutan (Shuffle) seluruh job di batch ini
-		mrand.Shuffle(len(jobs), func(i, j int) {
-			jobs[i], jobs[j] = jobs[j], jobs[i]
-		})
+		// Acak urutan (Crypto Shuffle) seluruh job di batch ini
+		cryptoShuffle(items)
 
 		// Proses job yang sudah diacak dengan jeda waktu acak (timing jitter)
-		for _, job := range jobs {
-			jitterMs := getRandomJitter(50, 250)
-			time.Sleep(time.Duration(jitterMs) * time.Millisecond)
-
-			if err := s.ProcessJob(ctx, job); err != nil {
-				log.Printf("ballot worker failed processing receipt %s: %v", job.ReceiptCode, err)
-				continue
+		for _, raw := range items {
+			jitterMs := getRandomJitter(minJitter, maxJitter)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(jitterMs) * time.Millisecond):
 			}
-			log.Printf("ballot persisted successfully for receipt %s", job.ReceiptCode)
+
+			if err := process(raw); err != nil {
+				log.Printf("worker (%s) %v", queueKey, err)
+			}
 		}
 	}
+}
+
+// popBatch mengumpulkan hingga maxItems item dalam satu jendela waktu total (tidak di-reset per item).
+func (s *BallotService) popBatch(ctx context.Context, queueKey string, maxItems int, window time.Duration) ([][]byte, error) {
+	items := make([][]byte, 0, maxItems)
+	deadline := time.Now().Add(window)
+
+	for i := 0; i < maxItems; i++ {
+		remaining := time.Until(deadline)
+		if i > 0 && remaining <= 0 {
+			break
+		}
+		wait := window
+		if i > 0 {
+			wait = remaining
+		}
+
+		result, err := s.Redis.BLPop(ctx, wait, queueKey).Result()
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				if ctx.Err() != nil {
+					return items, ctx.Err()
+				}
+				break
+			}
+			if errors.Is(err, redis.Nil) {
+				break
+			}
+			return items, err
+		}
+		if len(result) < 2 {
+			continue
+		}
+		items = append(items, []byte(result[1]))
+	}
+
+	return items, nil
 }
 
 func (s *BallotService) ProcessJob(ctx context.Context, job BallotJob) error {
@@ -280,9 +408,13 @@ func (s *BallotService) ProcessJob(ctx context.Context, job BallotJob) error {
 			return err
 		}
 
+		if job.QuestionID != "" && candidate.IDQuestion != nil && *candidate.IDQuestion != job.QuestionID {
+			return errors.New("kandidat tidak sesuai dengan pertanyaan pada ballot")
+		}
+
 		// Validasi integritas HMAC signature ballot
-		expectedSig := SignBallotJob(job.ElectionID, job.CandidateID, job.BatchID, job.ReceiptCode)
-		if job.Signature != expectedSig {
+		expectedSig := SignBallotJob(job.ElectionID, job.QuestionID, job.CandidateID, job.BatchID, job.ReceiptCode)
+		if !hmac.Equal([]byte(job.Signature), []byte(expectedSig)) {
 			return errors.New("signature ballot tidak valid")
 		}
 
@@ -300,6 +432,7 @@ func (s *BallotService) ProcessJob(ctx context.Context, job BallotJob) error {
 			BatchID:     job.BatchID,
 			ReceiptCode: job.ReceiptCode,
 			Signature:   job.Signature,
+			CreatedAt:   truncateTimestamp(time.Now().UTC()),
 		}
 		if err := tx.Create(&ballot).Error; err != nil {
 			return err
@@ -307,6 +440,20 @@ func (s *BallotService) ProcessJob(ctx context.Context, job BallotJob) error {
 
 		return nil
 	})
+}
+
+func (s *BallotService) ProcessFeedbackJob(ctx context.Context, job FeedbackJob) error {
+	expectedSig := SignFeedbackJob(job.ElectionID, job.Content)
+	if !hmac.Equal([]byte(job.Signature), []byte(expectedSig)) {
+		return errors.New("signature feedback tidak valid")
+	}
+
+	fb := models.Feedback{
+		ElectionID: job.ElectionID,
+		Content:    job.Content,
+		CreatedAt:  truncateTimestamp(time.Now().UTC()),
+	}
+	return s.DB.WithContext(ctx).Create(&fb).Error
 }
 
 func GenerateReceiptCode() (string, error) {
@@ -317,14 +464,57 @@ func GenerateReceiptCode() (string, error) {
 	return fmt.Sprintf("BLT-%s", hex.EncodeToString(buffer)), nil
 }
 
+// DeriveItemReceiptCode menghasilkan receipt_code unik dan tidak dapat dikorelasikan antar-pertanyaan di tabel ballots.
+func DeriveItemReceiptCode(masterReceiptCode, questionID string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s", masterReceiptCode, questionID)))
+	return hex.EncodeToString(sum[:])
+}
+
 // SignBallotJob menghasilkan HMAC-SHA256 tanpa melibatkan userID
-func SignBallotJob(electionID, candidateID, batchID string, receiptCode string) string {
+func SignBallotJob(electionID, questionID, candidateID, batchID, receiptCode string) string {
 	secret := os.Getenv("BALLOT_SECRET")
 
-	payload := fmt.Sprintf("%s:%s:%s:%s", electionID, candidateID, batchID, receiptCode)
+	payload := fmt.Sprintf("%s:%s:%s:%s:%s", electionID, questionID, candidateID, batchID, receiptCode)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(payload))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// SignFeedbackJob menghasilkan HMAC-SHA256 untuk feedback anonim tanpa melibatkan userID
+func SignFeedbackJob(electionID, content string) string {
+	secret := os.Getenv("BALLOT_SECRET")
+
+	payload := fmt.Sprintf("feedback:%s:%s", electionID, content)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func truncateTimestamp(t time.Time) time.Time {
+	return t.UTC().Truncate(timestampBucket)
+}
+
+func cryptoShuffle[T any](items []T) {
+	for i := len(items) - 1; i > 0; i-- {
+		jBig, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			continue
+		}
+		j := int(jBig.Int64())
+		items[i], items[j] = items[j], items[i]
+	}
+}
+
+func getWorkerJitterBounds() (int, int) {
+	minMs := defaultMinJitterMs
+	maxMs := defaultMaxJitterMs
+	if v, err := strconv.Atoi(os.Getenv("BALLOT_WORKER_MIN_JITTER_MS")); err == nil && v >= 0 {
+		minMs = v
+	}
+	if v, err := strconv.Atoi(os.Getenv("BALLOT_WORKER_MAX_JITTER_MS")); err == nil && v >= minMs {
+		maxMs = v
+	}
+	return minMs, maxMs
 }
 
 // getRandomJitter menghasilkan jeda waktu acak dalam milidetik antara minMs dan maxMs
@@ -333,9 +523,10 @@ func getRandomJitter(minMs, maxMs int) int {
 	if maxMs <= minMs {
 		return minMs
 	}
-	b := make([]byte, 1)
-	if _, err := rand.Read(b); err != nil {
+	span := big.NewInt(int64(maxMs - minMs + 1))
+	n, err := rand.Int(rand.Reader, span)
+	if err != nil {
 		return minMs
 	}
-	return minMs + int(b[0])%(maxMs-minMs+1)
+	return minMs + int(n.Int64())
 }

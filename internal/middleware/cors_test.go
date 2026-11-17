@@ -113,7 +113,35 @@ func TestCORSMiddleware_WildcardOrigin(t *testing.T) {
 	}
 
 	allowOrigin := w.Header().Get("Access-Control-Allow-Origin")
-	if allowOrigin != "http://any-domain.com" {
-		t.Errorf("expected Access-Control-Allow-Origin 'http://any-domain.com', got '%s'", allowOrigin)
+	if allowOrigin != "*" {
+		t.Errorf("expected Access-Control-Allow-Origin '*', got '%s'", allowOrigin)
+	}
+
+	allowCreds := w.Header().Get("Access-Control-Allow-Credentials")
+	if allowCreds != "" {
+		t.Errorf("expected empty Access-Control-Allow-Credentials with wildcard origin, got '%s'", allowCreds)
+	}
+}
+
+func TestCORSMiddleware_EmptyEnvDeniesOrigin(t *testing.T) {
+	os.Unsetenv("CORS_ALLOWED_ORIGINS")
+
+	r := setupTestRouter()
+
+	req, _ := http.NewRequest(http.MethodGet, "/api/ping", nil)
+	req.Header.Set("Origin", "http://any-domain.com")
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
+
+	if allowOrigin := w.Header().Get("Access-Control-Allow-Origin"); allowOrigin != "" {
+		t.Errorf("expected empty Access-Control-Allow-Origin when env is unset, got '%s'", allowOrigin)
+	}
+	if allowCreds := w.Header().Get("Access-Control-Allow-Credentials"); allowCreds != "" {
+		t.Errorf("expected empty Access-Control-Allow-Credentials when env is unset, got '%s'", allowCreds)
 	}
 }

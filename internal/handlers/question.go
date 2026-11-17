@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -9,17 +10,20 @@ import (
 	"evoting-ika-smauctaf-backend/internal/services"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
 type QuestionHandler struct {
 	DB    *gorm.DB
+	Redis *redis.Client
 	Audit *services.AuditService
 }
 
-func NewQuestionHandler(db *gorm.DB) *QuestionHandler {
+func NewQuestionHandler(db *gorm.DB, rdb *redis.Client) *QuestionHandler {
 	return &QuestionHandler{
 		DB:    db,
+		Redis: rdb,
 		Audit: services.NewAuditService(db),
 	}
 }
@@ -32,11 +36,36 @@ type QuestionInput struct {
 	IsRequired  *bool  `json:"is_required"`
 }
 
-// GetQuestionsByElection mengambil seluruh pertanyaan di bawah suatu pemilihan beserta opsi kandidatnya
+// GetQuestionsByElection mengambil seluruh pertanyaan di bawah suatu pemilihan publik (active/complete) beserta opsi kandidatnya
 func (h *QuestionHandler) GetQuestionsByElection(c *gin.Context) {
+	h.getQuestionsByElection(c, true)
+}
+
+// GetAdminQuestionsByElection mengambil seluruh pertanyaan di bawah suatu pemilihan tanpa filter status (khusus admin)
+func (h *QuestionHandler) GetAdminQuestionsByElection(c *gin.Context) {
+	h.getQuestionsByElection(c, false)
+}
+
+func (h *QuestionHandler) getQuestionsByElection(c *gin.Context, publicOnly bool) {
 	electionID := c.Param("id")
 	if electionID == "" {
 		electionID = c.Query("id_election")
+	}
+
+	if publicOnly {
+		var election models.Election
+		if err := h.DB.Select("id, status").First(&election, "id = ?", electionID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				response.JSONError(c, http.StatusNotFound, "Pemilihan tidak ditemukan", nil)
+				return
+			}
+			response.JSONError(c, http.StatusInternalServerError, "Gagal memeriksa data pemilihan", nil)
+			return
+		}
+		if !isPublicElectionStatus(election.Status) {
+			response.JSONError(c, http.StatusForbidden, "Pertanyaan pemilihan belum tersedia untuk publik", nil)
+			return
+		}
 	}
 
 	var questions []models.Question
@@ -165,6 +194,9 @@ func (h *QuestionHandler) DeleteQuestion(c *gin.Context) {
 		return
 	}
 
+	var candidateIDs []string
+	_ = h.DB.Model(&models.Candidate{}).Where("id_question = ?", id).Pluck("id", &candidateIDs).Error
+
 	tx := h.DB.Begin()
 	// Hapus suara ballot terkait pertanyaan ini
 	if err := tx.Where("question_id = ?", id).Delete(&models.Ballot{}).Error; err != nil {
@@ -184,7 +216,12 @@ func (h *QuestionHandler) DeleteQuestion(c *gin.Context) {
 		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pertanyaan", nil)
 		return
 	}
-	tx.Commit()
+	if err := tx.Commit().Error; err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal menyimpan penghapusan pertanyaan", nil)
+		return
+	}
+
+	removeCandidateStatsFields(c.Request.Context(), h.Redis, question.IDElection, candidateIDs...)
 
 	actorID, actorRole := getActorContext(c)
 	h.Audit.Log(c.Request.Context(), services.AuditLogParams{

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 
@@ -35,7 +36,8 @@ func (h *AuditHandler) GetAuditLogs(c *gin.Context) {
 
 	logs, total, err := h.Service.GetAuditLogs(c.Request.Context(), entity, action, search, page, limit)
 	if err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil data audit log: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal mengambil data audit log: %v", err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat mengambil data log audit", nil)
 		return
 	}
 

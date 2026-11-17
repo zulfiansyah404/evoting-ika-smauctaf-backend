@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -12,17 +13,20 @@ import (
 	"evoting-ika-smauctaf-backend/internal/services"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
 type CandidateHandler struct {
 	DB    *gorm.DB
+	Redis *redis.Client
 	Audit *services.AuditService
 }
 
-func NewCandidateHandler(db *gorm.DB) *CandidateHandler {
+func NewCandidateHandler(db *gorm.DB, rdb *redis.Client) *CandidateHandler {
 	return &CandidateHandler{
 		DB:    db,
+		Redis: rdb,
 		Audit: services.NewAuditService(db),
 	}
 }
@@ -61,8 +65,17 @@ type CandidateResponse struct {
 	ElectionName  string  `json:"election_name"`
 }
 
-/* Function 1: Get All Candidates */
+/* Function 1: Get Public Candidates (hanya pemilihan active dan complete) */
 func (h *CandidateHandler) GetCandidates(c *gin.Context) {
+	h.getCandidates(c, true)
+}
+
+/* Function 1b: Get Admin Candidates (semua status pemilihan) */
+func (h *CandidateHandler) GetAdminCandidates(c *gin.Context) {
+	h.getCandidates(c, false)
+}
+
+func (h *CandidateHandler) getCandidates(c *gin.Context, publicOnly bool) {
 	var responses []CandidateResponse
 
 	query := h.DB.Model(&models.Candidate{}).
@@ -90,6 +103,10 @@ func (h *CandidateHandler) GetCandidates(c *gin.Context) {
 		Joins("left join users on users.id = candidates.id_user").
 		Joins("left join batches on batches.id = users.id_batch").
 		Where("elections.deleted_at IS NULL")
+
+	if publicOnly {
+		query = query.Where("elections.status IN ?", []string{models.ElectionStatusActive, models.ElectionStatusComplete})
+	}
 
 	// Filter berdasarkan ID Pemilihan
 	if electionID := c.Query("election_id"); electionID != "" {
@@ -246,7 +263,8 @@ func (h *CandidateHandler) AddCandidate(c *gin.Context) {
 	}
 
 	if err := h.DB.Create(&candidate).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal membuat pilihan: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal membuat pilihan di database: %v", err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat membuat pilihan suara", nil)
 		return
 	}
 
@@ -326,7 +344,8 @@ func (h *CandidateHandler) UpdateCandidate(c *gin.Context) {
 	}
 
 	if err := h.DB.Save(&candidate).Error; err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal memperbarui pilihan: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal memperbarui pilihan ID %s di database: %v", candidate.ID, err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat memperbarui pilihan suara", nil)
 		return
 	}
 
@@ -349,6 +368,9 @@ func (h *CandidateHandler) UpdateCandidate(c *gin.Context) {
 func (h *CandidateHandler) DeleteCandidate(c *gin.Context) {
 	id := c.Param("id")
 
+	var candidate models.Candidate
+	_ = h.DB.Select("id, id_election").First(&candidate, "id = ?", id).Error
+
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		// 1. Hapus surat suara (ballots) terkait kandidat ini
 		if err := tx.Where("candidate_id = ?", id).Delete(&models.Ballot{}).Error; err != nil {
@@ -362,8 +384,13 @@ func (h *CandidateHandler) DeleteCandidate(c *gin.Context) {
 	})
 
 	if err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus kandidat: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal menghapus pilihan ID %s di database: %v", id, err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat menghapus pilihan suara", nil)
 		return
+	}
+
+	if candidate.IDElection != "" {
+		removeCandidateStatsFields(c.Request.Context(), h.Redis, candidate.IDElection, id)
 	}
 
 	actorID, actorRole := getActorContext(c)
@@ -402,6 +429,9 @@ func (h *CandidateHandler) BulkDeleteCandidates(c *gin.Context) {
 		return
 	}
 
+	var targets []models.Candidate
+	_ = h.DB.Select("id, id_election").Where("id IN ?", validIDs).Find(&targets).Error
+
 	var rowsAffected int64
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		// 1. Hapus surat suara (ballots) terkait kandidat-kandidat ini
@@ -418,8 +448,19 @@ func (h *CandidateHandler) BulkDeleteCandidates(c *gin.Context) {
 	})
 
 	if err != nil {
-		response.JSONError(c, http.StatusInternalServerError, "Gagal menghapus pilihan suara: "+err.Error(), nil)
+		log.Printf("[ERROR] Gagal menghapus batch pilihan suara di database: %v", err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat menghapus daftar pilihan suara", nil)
 		return
+	}
+
+	byElection := make(map[string][]string)
+	for _, cand := range targets {
+		if cand.IDElection != "" {
+			byElection[cand.IDElection] = append(byElection[cand.IDElection], cand.ID)
+		}
+	}
+	for electionID, candIDs := range byElection {
+		removeCandidateStatsFields(c.Request.Context(), h.Redis, electionID, candIDs...)
 	}
 
 	actorID, actorRole := getActorContext(c)

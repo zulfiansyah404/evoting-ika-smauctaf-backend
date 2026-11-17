@@ -10,6 +10,9 @@ pipeline {
         
         // Proxy resmi modul Go
         GOPROXY = 'https://proxy.golang.org,direct'
+
+        // Direktori deployment non-privileged (dimiliki oleh service user)
+        DEPLOY_DIR = '/opt/evoting-ika-smauctaf-backend'
     }
 
     stages {
@@ -37,8 +40,8 @@ pipeline {
 
         stage('Unit Testing') {
             steps {
-                // Menjalankan unit test otomatis (jika test suite tersedia)
-                sh 'go test -v ./... || true'
+                // Menjalankan unit test otomatis (gagal jika ada test yang error)
+                sh 'go test -v ./...'
             }
         }
 
@@ -54,13 +57,19 @@ pipeline {
 
         stage('Deploy ke Server') {
             steps {
-                // Salin dan install binary API serta Worker ke direktori deployment
-                sh 'sudo install -D -m 755 bin/api /opt/evoting-ika-smauctaf-backend/api'
-                sh 'sudo install -D -m 755 bin/worker /opt/evoting-ika-smauctaf-backend/worker'
-                
-                // Restart kedua systemd service (API & Worker)
-                sh 'sudo systemctl restart evoting-ika-smauctaf-backend.service'
-                sh 'sudo systemctl restart evoting-ika-smauctaf-worker.service'
+                // Salin dan install binary API serta Worker ke direktori deployment tanpa sudo
+                sh 'install -D -m 755 bin/api "${DEPLOY_DIR}/api"'
+                sh 'install -D -m 755 bin/worker "${DEPLOY_DIR}/worker"'
+
+                // Restart kedua service jika systemd user service tersedia (non-root)
+                sh '''
+                    if command -v systemctl >/dev/null 2>&1 && systemctl --user status evoting-ika-smauctaf-backend.service >/dev/null 2>&1; then
+                        systemctl --user restart evoting-ika-smauctaf-backend.service
+                        systemctl --user restart evoting-ika-smauctaf-worker.service
+                    else
+                        echo "Binary terpasang di ${DEPLOY_DIR}. Restart service secara terpisah bila menggunakan system-level unit."
+                    fi
+                '''
             }
         }
     }
