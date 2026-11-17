@@ -12,9 +12,13 @@ import (
 	"evoting-ika-smauctaf-backend/internal/config"
 	"evoting-ika-smauctaf-backend/internal/database"
 	"evoting-ika-smauctaf-backend/internal/services"
+
+	"github.com/joho/godotenv"
 )
 
 func main() {
+	_ = godotenv.Load()
+
 	// 0. Validasi keamanan konfigurasi rahasia worker (Fail-Fast)
 	if err := config.ValidateWorkerSecrets(); err != nil {
 		log.Fatalf("[FATAL KEAMANAN] Konfigurasi worker tidak aman: %v. Harap perbarui file .env dengan BALLOT_SECRET minimal 32 karakter", err)
