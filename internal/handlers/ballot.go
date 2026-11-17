@@ -180,6 +180,26 @@ func (h *BallotHandler) getResults(c *gin.Context, publicOnly bool) {
 	response.JSONSuccess(c, parsedResults, "Statistik real-time")
 }
 
+// GetMyVotedElections mengembalikan daftar ID pemilihan yang sudah pernah diikuti oleh pemilih yang sedang login.
+func (h *BallotHandler) GetMyVotedElections(c *gin.Context) {
+	userIDVal, exists := c.Get("user_id")
+	userID, ok := userIDVal.(string)
+	if !exists || !ok || strings.TrimSpace(userID) == "" {
+		response.JSONError(c, http.StatusUnauthorized, "Sesi login tidak valid", nil)
+		return
+	}
+
+	electionIDs := make([]string, 0)
+	if err := h.DB.Model(&models.VoterLog{}).
+		Where("user_id = ?", userID).
+		Pluck("election_id", &electionIDs).Error; err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal mengambil riwayat partisipasi pemilihan", nil)
+		return
+	}
+
+	response.JSONSuccess(c, electionIDs, "")
+}
+
 func isPublicElectionStatus(status string) bool {
 	return status == models.ElectionStatusActive || status == models.ElectionStatusComplete
 }
