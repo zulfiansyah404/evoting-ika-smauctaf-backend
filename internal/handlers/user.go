@@ -58,6 +58,11 @@ type UpdateUserInput struct {
 	Role     string  `json:"role"`
 }
 
+type ChangePasswordInput struct {
+	CurrentPassword string `json:"current_password" binding:"required"`
+	NewPassword     string `json:"new_password" binding:"required"`
+}
+
 /* Function 1: Login */
 func (h *UserHandler) Login(c *gin.Context) {
 	var input LoginInput
@@ -417,7 +422,7 @@ func (h *UserHandler) GetUserByID(c *gin.Context) {
 /* Function 5: Update User */
 func (h *UserHandler) UpdateUser(c *gin.Context) {
 	var user models.User
-	if err := h.DB.First(&user, c.Param("id")).Error; err != nil {
+	if err := h.DB.First(&user, "id = ?", c.Param("id")).Error; err != nil {
 		response.JSONError(c, http.StatusNotFound, "User tidak ditemukan", nil)
 		return
 	}
@@ -526,6 +531,68 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 	})
 
 	response.JSONSuccess(c, nil, "User diperbarui")
+}
+
+/* Function 3.5: Change Own Password (Authenticated User / Voter) */
+func (h *UserHandler) ChangePassword(c *gin.Context) {
+	userIDVal, exists := c.Get("user_id")
+	userID, ok := userIDVal.(string)
+	if !exists || !ok || strings.TrimSpace(userID) == "" {
+		response.JSONError(c, http.StatusUnauthorized, "Sesi login tidak valid", nil)
+		return
+	}
+
+	var input ChangePasswordInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		response.JSONError(c, http.StatusBadRequest, "Kata sandi saat ini dan kata sandi baru wajib diisi", nil)
+		return
+	}
+
+	if len(input.NewPassword) < 8 {
+		response.JSONError(c, http.StatusBadRequest, "Kata sandi baru minimal 8 karakter", nil)
+		return
+	}
+	if input.NewPassword == input.CurrentPassword {
+		response.JSONError(c, http.StatusBadRequest, "Kata sandi baru harus berbeda dari kata sandi saat ini", nil)
+		return
+	}
+
+	var user models.User
+	if err := h.DB.First(&user, "id = ?", userID).Error; err != nil {
+		response.JSONError(c, http.StatusNotFound, "Pengguna tidak ditemukan", nil)
+		return
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(input.CurrentPassword)); err != nil {
+		response.JSONError(c, http.StatusBadRequest, "Kata sandi saat ini tidak sesuai", nil)
+		return
+	}
+
+	hashed, err := bcrypt.GenerateFromPassword([]byte(input.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		response.JSONError(c, http.StatusInternalServerError, "Gagal mengenkripsi kata sandi baru", nil)
+		return
+	}
+
+	if err := h.DB.Model(&user).Update("password_hash", string(hashed)).Error; err != nil {
+		log.Printf("[ERROR] Gagal memperbarui kata sandi user ID %s: %v", user.ID, err)
+		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat memperbarui kata sandi", nil)
+		return
+	}
+
+	_, actorRole := getActorContext(c)
+	h.Audit.Log(c.Request.Context(), services.AuditLogParams{
+		UserID:    &user.ID,
+		UserRole:  actorRole,
+		Action:    "UPDATE_PASSWORD",
+		Entity:    "user",
+		EntityID:  user.ID,
+		Details:   fmt.Sprintf("Pengguna '%s' mengubah kata sandinya sendiri", user.Name),
+		IPAddress: c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	})
+
+	response.JSONSuccess(c, nil, "Kata sandi berhasil diperbarui")
 }
 
 /* Function 6: Delete User */

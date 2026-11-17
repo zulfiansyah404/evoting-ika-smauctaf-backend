@@ -14,6 +14,9 @@ func UserRoutes(public *gin.RouterGroup, admin *gin.RouterGroup, h *handlers.Use
 	// Rute Publik (Dilindungi Rate Limiter: max 5 percobaan per menit per IP)
 	public.POST("/login", middleware.RateLimiter(rdb, 5, time.Minute, "login"), h.Login)
 
+	// Rute Terautentikasi (Voter / Semua Pengguna)
+	public.PUT("/me/password", middleware.RequireAuth(), middleware.RateLimiterByUser(rdb, 5, time.Minute, "change_password"), h.ChangePassword)
+
 	// Rute Admin
 	admin.GET("/users", h.GetUsers)
 	admin.POST("/user", h.AddUser)
