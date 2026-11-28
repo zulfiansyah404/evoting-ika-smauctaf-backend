@@ -3,7 +3,9 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -110,4 +112,26 @@ func ValidateWorkerSecrets() error {
 	}
 
 	return nil
+}
+
+// GetFrontendBaseURL mengembalikan base URL frontend untuk menyusun link aktivasi akun.
+func GetFrontendBaseURL() string {
+	base := strings.TrimSpace(os.Getenv("FRONTEND_BASE_URL"))
+	if base == "" {
+		return "http://localhost:3000"
+	}
+	return strings.TrimRight(base, "/")
+}
+
+// GetActivationTokenTTL mengembalikan masa berlaku token aktivasi (default: 72 jam).
+func GetActivationTokenTTL() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("ACTIVATION_TOKEN_TTL_HOURS"))
+	if raw == "" {
+		return 72 * time.Hour
+	}
+	hours, err := strconv.Atoi(raw)
+	if err != nil || hours <= 0 {
+		return 72 * time.Hour
+	}
+	return time.Duration(hours) * time.Hour
 }

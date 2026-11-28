@@ -10,13 +10,14 @@ import (
 )
 
 type User struct {
-	ID           string  `gorm:"primaryKey;type:uuid;default:gen_random_uuid();not null" json:"id"`
-	PasswordHash string  `gorm:"not null" json:"-"`
-	Role         string  `gorm:"default:'voter'" json:"role"`
-	Name         string  `gorm:"not null" json:"name"`
-	Email        *string `gorm:"uniqueIndex" json:"email"`
-	Number       *string `gorm:"uniqueIndex" json:"number"`
-	IDBatch      *string `gorm:"type:uuid" json:"id_batch"`
+	ID           string     `gorm:"primaryKey;type:uuid;default:gen_random_uuid();not null" json:"id"`
+	PasswordHash string     `gorm:"not null;default:''" json:"-"`
+	Role         string     `gorm:"default:'voter'" json:"role"`
+	Name         string     `gorm:"not null" json:"name"`
+	Email        *string    `gorm:"uniqueIndex" json:"email"`
+	Number       *string    `gorm:"uniqueIndex" json:"number"`
+	IDBatch      *string    `gorm:"type:uuid" json:"id_batch"`
+	ActivatedAt  *time.Time `json:"activated_at"`
 
 	Candidates []Candidate `gorm:"foreignKey:IDUser;references:ID" json:"candidates,omitempty"`
 
@@ -66,7 +67,14 @@ func (u *User) BeforeCreate(tx *gorm.DB) (err error) {
 	return nil
 }
 
+func (u *User) IsActivated() bool {
+	return u.ActivatedAt != nil
+}
+
 func (u *User) CheckPassword(plainPassword string) bool {
+	if strings.TrimSpace(u.PasswordHash) == "" {
+		return false
+	}
 	err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(plainPassword))
 	return err == nil
 }

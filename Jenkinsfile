@@ -2,17 +2,18 @@ pipeline {
     agent any
 
     environment {
-        // Target OS & Arsitektur server (Linux 64-bit)
-        GOOS = 'linux'
-        GOARCH = 'amd64'
-        // CGO_ENABLED=0 menghasilkan standalone static binary tanpa dependensi C library di server
-        CGO_ENABLED = '0'
-        
-        // Proxy resmi modul Go
+        // Proxy resmi modul Go untuk tahap verifikasi & unit test
         GOPROXY = 'https://proxy.golang.org,direct'
 
-        // Direktori deployment non-privileged (dimiliki oleh service user)
+        // Direktori deployment di server (tempat .env, seeds/, dan docker-compose.yml berada)
         DEPLOY_DIR = '/opt/evoting-ika-smauctaf-backend'
+
+        // Nama Docker image untuk API & Worker
+        API_IMAGE_NAME = 'evoting-ika-smauctaf-api'
+        WORKER_IMAGE_NAME = 'evoting-ika-smauctaf-worker'
+
+        // Aktifkan Docker BuildKit agar build multi-stage lebih cepat & efisien
+        DOCKER_BUILDKIT = '1'
     }
 
     stages {
@@ -45,49 +46,63 @@ pipeline {
             }
         }
 
-        stage('Build Binaries (API & Worker)') {
+        stage('Build Docker Images (API & Worker)') {
             steps {
-                // Kompilasi file binary dari entrypoint ./cmd/api dan ./cmd/worker
-                // Flag -s -w untuk memangkas debug symbol sehingga ukuran binary lebih ringan & optimal
-                sh 'mkdir -p bin'
-                sh 'go build -ldflags="-s -w" -o bin/api ./cmd/api'
-                sh 'go build -ldflags="-s -w" -o bin/worker ./cmd/worker'
+                // Build multi-stage Docker image untuk target api dan worker dengan tag :latest & :BUILD_NUMBER
+                sh """
+                    docker build --target api \
+                        -t ${API_IMAGE_NAME}:latest \
+                        -t ${API_IMAGE_NAME}:${BUILD_NUMBER} .
+                    docker build --target worker \
+                        -t ${WORKER_IMAGE_NAME}:latest \
+                        -t ${WORKER_IMAGE_NAME}:${BUILD_NUMBER} .
+                """
             }
         }
 
-        stage('Deploy ke Server') {
+        stage('Deploy ke Server (Docker Compose)') {
             steps {
-                // Salin dan install binary API serta Worker ke direktori deployment tanpa sudo
-                sh 'install -D -m 755 bin/api "${DEPLOY_DIR}/api"'
-                sh 'install -D -m 755 bin/worker "${DEPLOY_DIR}/worker"'
-
-                // Restart kedua service jika systemd user service tersedia (non-root)
+                // Salin docker-compose.yml ke DEPLOY_DIR, validasi .env, lalu restart container
                 sh '''
-                    if command -v systemctl >/dev/null 2>&1 && systemctl --user status evoting-ika-smauctaf-backend.service >/dev/null 2>&1; then
-                        systemctl --user restart evoting-ika-smauctaf-backend.service
-                        systemctl --user restart evoting-ika-smauctaf-worker.service
-                    else
-                        echo "Binary terpasang di ${DEPLOY_DIR}. Restart service secara terpisah bila menggunakan system-level unit."
+                    set -euo pipefail
+
+                    mkdir -p "${DEPLOY_DIR}/seeds"
+                    install -D -m 644 docker-compose.yml "${DEPLOY_DIR}/docker-compose.yml"
+
+                    if [ ! -f "${DEPLOY_DIR}/.env" ]; then
+                        echo "ERROR: File ${DEPLOY_DIR}/.env tidak ditemukan. Harap buat file .env di server terlebih dahulu."
+                        exit 1
                     fi
+
+                    docker compose \
+                        -f "${DEPLOY_DIR}/docker-compose.yml" \
+                        --project-directory "${DEPLOY_DIR}" \
+                        up -d --no-build --remove-orphans
+
+                    docker compose \
+                        -f "${DEPLOY_DIR}/docker-compose.yml" \
+                        --project-directory "${DEPLOY_DIR}" \
+                        ps
+
+                    # Bersihkan dangling image sisa build lama agar disk server tidak penuh
+                    docker image prune -f
                 '''
             }
         }
     }
-    
+
     post {
         success {
-            echo '============================================='
-            echo ' SUCCESS: Build API & Worker Golang Berhasil! '
-            echo ' Binary output: bin/api, bin/worker          '
-            echo '============================================='
-            // Simpan binary sebagai artifact build Jenkins
-            archiveArtifacts artifacts: 'bin/api,bin/worker', allowEmptyArchive: false
+            echo '===================================================='
+            echo ' SUCCESS: Build & Deploy Docker Backend Berhasil!   '
+            echo " Images: ${API_IMAGE_NAME}:${BUILD_NUMBER}, ${WORKER_IMAGE_NAME}:${BUILD_NUMBER}"
+            echo '===================================================='
         }
         failure {
-            echo '========================================='
-            echo ' FAILED: Build Backend Golang Gagal.     '
-            echo ' Silakan periksa console log di atas.    '
-            echo '========================================='
+            echo '===================================================='
+            echo ' FAILED: Build/Deploy Docker Backend Gagal.         '
+            echo ' Silakan periksa console log di atas.               '
+            echo '===================================================='
         }
     }
 }

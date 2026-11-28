@@ -19,7 +19,41 @@ Dokumentasi lengkap mengenai seluruh endpoint, format request/response, dan aute
 
 ---
 
-## 🚀 Menjalankan Project
+## 🐳 Menjalankan dengan Docker (Direkomendasikan)
+
+### 1. Prasyarat
+- Docker Engine & Docker Compose v2
+
+### 2. Konfigurasi
+Salin file `.env.example` ke `.env` dan sesuaikan kredensial (`JWT_SECRET`, `BALLOT_SECRET`, `PASSWORD_ADMIN`, dll):
+```bash
+cp .env.example .env
+```
+
+### 3. Build & Jalankan Semua Service
+Perintah ini akan menjalankan PostgreSQL, Redis, REST API (`:8080`), dan Background Worker sekaligus:
+```bash
+docker compose up -d --build
+```
+
+Perintah operasional lainnya:
+```bash
+# Lihat status container
+docker compose ps
+
+# Lihat log API & Worker secara realtime
+docker compose logs -f api worker
+
+# Hentikan semua container
+docker compose down
+
+# Hentikan semua container dan hapus volume database & redis (reset data)
+docker compose down -v
+```
+
+---
+
+## 🚀 Menjalankan Tanpa Docker (Manual)
 
 ### 1. Prasyarat
 - Go 1.25 atau lebih baru
@@ -27,7 +61,7 @@ Dokumentasi lengkap mengenai seluruh endpoint, format request/response, dan aute
 - Redis Server
 
 ### 2. Konfigurasi
-Salin file `.env.example` ke `.env` dan sesuaikan kredensial:
+Salin file `.env.example` ke `.env` dan sesuaikan kredensial (gunakan `DB_HOST=localhost` dan `REDIS_HOST=localhost:6379`):
 ```bash
 cp .env.example .env
 ```

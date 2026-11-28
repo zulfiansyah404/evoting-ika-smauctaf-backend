@@ -21,14 +21,16 @@ import (
 )
 
 type UserHandler struct {
-	DB    *gorm.DB
-	Audit *services.AuditService
+	DB         *gorm.DB
+	Audit      *services.AuditService
+	Activation *services.ActivationService
 }
 
 func NewUserHandler(db *gorm.DB) *UserHandler {
 	return &UserHandler{
-		DB:    db,
-		Audit: services.NewAuditService(db),
+		DB:         db,
+		Audit:      services.NewAuditService(db),
+		Activation: services.NewActivationService(db),
 	}
 }
 
@@ -42,7 +44,7 @@ type LoginInput struct {
 type UserInput struct {
 	Name      string  `json:"name" binding:"required"`
 	Email     *string `json:"email"`
-	Password  string  `json:"password" binding:"required"`
+	Password  string  `json:"password"`
 	IDBatch   *string `json:"id_batch"`
 	NameBatch *string `json:"name_batch"`
 	Number    *string `json:"number"`
@@ -86,7 +88,17 @@ func (h *UserHandler) Login(c *gin.Context) {
 	}
 
 	var user models.User
-	if err := h.DB.Preload("Batch").Where("email = ? OR number = ?", identifier, identifier).First(&user).Error; err != nil || !user.CheckPassword(input.Password) {
+	if err := h.DB.Preload("Batch").Where("email = ? OR number = ?", identifier, identifier).First(&user).Error; err != nil {
+		response.JSONError(c, http.StatusUnauthorized, "Kredensial tidak valid", nil)
+		return
+	}
+
+	if !user.IsActivated() {
+		response.JSONError(c, http.StatusForbidden, "Akun Anda belum diaktivasi. Silakan gunakan tautan aktivasi yang diberikan panitia.", nil)
+		return
+	}
+
+	if !user.CheckPassword(input.Password) {
 		response.JSONError(c, http.StatusUnauthorized, "Kredensial tidak valid", nil)
 		return
 	}
@@ -182,16 +194,48 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 		}
 	}
 
+	password := strings.TrimSpace(input.Password)
+	if role == "admin" && password == "" {
+		response.JSONError(c, http.StatusBadRequest, "Kata sandi wajib diisi untuk akun admin", nil)
+		return
+	}
+
+	var activatedAt *time.Time
+	if password != "" {
+		now := time.Now().UTC()
+		activatedAt = &now
+	}
+
 	user := models.User{
 		Name:         input.Name,
 		Email:        emailPtr,
 		Number:       numberPtr,
-		PasswordHash: input.Password,
+		PasswordHash: password,
 		Role:         role,
 		IDBatch:      idBatchPtr,
+		ActivatedAt:  activatedAt,
 	}
 
-	if err := h.DB.Create(&user).Error; err != nil {
+	var activationResult *services.ActivationLinkResult
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+		if user.ActivatedAt == nil {
+			if user.IDBatch != nil {
+				var batch models.Batch
+				if err := tx.First(&batch, "id = ?", *user.IDBatch).Error; err == nil {
+					user.Batch = &batch
+				}
+			}
+			res, err := h.Activation.GenerateForUserTx(tx, &user, actorID, actorRole)
+			if err != nil {
+				return err
+			}
+			activationResult = res
+		}
+		return nil
+	}); err != nil {
 		log.Printf("[ERROR] Gagal membuat user di database: %v", err)
 		response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat membuat pengguna", nil)
 		return
@@ -208,7 +252,16 @@ func (h *UserHandler) AddUser(c *gin.Context) {
 		UserAgent: c.Request.UserAgent(),
 	})
 
-	response.JSONCreated(c, gin.H{"user_id": user.ID}, "User dibuat")
+	respData := gin.H{
+		"user_id":   user.ID,
+		"activated": user.IsActivated(),
+	}
+	if activationResult != nil {
+		respData["activation_url"] = activationResult.ActivationURL
+		respData["expires_at"] = activationResult.ExpiresAt
+	}
+
+	response.JSONCreated(c, respData, "User dibuat")
 }
 
 /* Function 2.5 : Add Multiple Users */
@@ -220,6 +273,8 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 	}
 
 	actorID, actorRole := getActorContext(c)
+
+	activationLinks := make([]services.ActivationLinkResult, 0)
 
 	for i, input := range inputs {
 		var emailPtr, numberPtr *string
@@ -244,6 +299,12 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 			} else {
 				role = input.Role
 			}
+		}
+
+		password := strings.TrimSpace(input.Password)
+		if role == "admin" && password == "" {
+			response.JSONError(c, http.StatusBadRequest, fmt.Sprintf("Baris %d: Kata sandi wajib diisi untuk akun admin", i+1), nil)
+			return
 		}
 
 		var idBatchPtr *string
@@ -272,16 +333,41 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 			}
 		}
 
+		var activatedAt *time.Time
+		if password != "" {
+			now := time.Now().UTC()
+			activatedAt = &now
+		}
+
 		user := models.User{
 			Name:         input.Name,
 			Email:        emailPtr,
 			Number:       numberPtr,
-			PasswordHash: input.Password,
+			PasswordHash: password,
 			Role:         role,
 			IDBatch:      idBatchPtr,
+			ActivatedAt:  activatedAt,
 		}
 
-		if err := h.DB.Create(&user).Error; err != nil {
+		if err := h.DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(&user).Error; err != nil {
+				return err
+			}
+			if user.ActivatedAt == nil {
+				if user.IDBatch != nil {
+					var batch models.Batch
+					if err := tx.First(&batch, "id = ?", *user.IDBatch).Error; err == nil {
+						user.Batch = &batch
+					}
+				}
+				res, err := h.Activation.GenerateForUserTx(tx, &user, actorID, actorRole)
+				if err != nil {
+					return err
+				}
+				activationLinks = append(activationLinks, *res)
+			}
+			return nil
+		}); err != nil {
 			log.Printf("[ERROR] Gagal membuat batch user di database: %v", err)
 			response.JSONError(c, http.StatusInternalServerError, "Terjadi kesalahan sistem saat memproses data pengguna", nil)
 			return
@@ -298,7 +384,10 @@ func (h *UserHandler) AddMultipleUsers(c *gin.Context) {
 		UserAgent: c.Request.UserAgent(),
 	})
 
-	response.JSONCreated(c, nil, "Users dibuat")
+	response.JSONCreated(c, gin.H{
+		"created_count":    len(inputs),
+		"activation_links": activationLinks,
+	}, "Users dibuat")
 }
 
 func (h *UserHandler) resolveVoterBatchID(input UserInput) (*string, error) {
@@ -346,6 +435,14 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 	if batchName := c.Query("batch_name"); batchName != "" {
 		query = query.Joins("LEFT JOIN batches ON batches.id = users.id_batch").
 			Where("batches.name ILIKE ?", "%"+batchName+"%")
+	}
+
+	// Filter berdasarkan Status Aktivasi (pending / active)
+	switch strings.ToLower(strings.TrimSpace(c.Query("status"))) {
+	case "pending":
+		query = query.Where("users.activated_at IS NULL")
+	case "active":
+		query = query.Where("users.activated_at IS NOT NULL")
 	}
 
 	// Filter pencarian umum (Nama / Email / Nomor HP)
@@ -511,6 +608,14 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 			return
 		}
 		user.PasswordHash = string(hashed)
+		if user.ActivatedAt == nil {
+			now := time.Now().UTC()
+			user.ActivatedAt = &now
+			// Cabut token aktivasi pending jika admin menetapkan password secara langsung
+			_ = h.DB.Model(&models.UserActivationToken{}).
+				Where("user_id = ? AND used_at IS NULL AND revoked_at IS NULL", user.ID).
+				Update("revoked_at", now).Error
+		}
 	}
 
 	if err := h.DB.Save(&user).Error; err != nil {

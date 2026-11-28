@@ -1,0 +1,35 @@
+# Git & IDE
+.git
+.gitignore
+.vscode
+.idea
+.agents
+graphify-out
+
+# Environment & local secrets
+.env
+.env.*
+seeds/*.local.json
+
+# Build artifacts & tests
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+
+# Docker & CI/CD
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+Jenkinsfile
+
+# Documentation
+*.md
+docs/

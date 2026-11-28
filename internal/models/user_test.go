@@ -76,4 +76,15 @@ func TestUser_CheckPassword(t *testing.T) {
 	if user.CheckPassword("wrongPassword") {
 		t.Errorf("expected CheckPassword to return false for wrong password")
 	}
+
+	pendingUser := User{
+		PasswordHash: "",
+		ActivatedAt:  nil,
+	}
+	if pendingUser.CheckPassword("") || pendingUser.CheckPassword("anything") {
+		t.Errorf("expected CheckPassword to return false for unactivated user with empty password hash")
+	}
+	if pendingUser.IsActivated() {
+		t.Errorf("expected IsActivated to return false when ActivatedAt is nil")
+	}
 }

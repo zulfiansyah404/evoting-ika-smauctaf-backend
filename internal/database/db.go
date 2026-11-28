@@ -36,6 +36,7 @@ func InitDB() *gorm.DB {
 	err = db.AutoMigrate(
 		&models.Batch{},
 		&models.User{},
+		&models.UserActivationToken{},
 		&models.Election{},
 		&models.Question{},
 		&models.Candidate{},
@@ -49,6 +50,8 @@ func InitDB() *gorm.DB {
 	_ = db.Exec("ALTER TABLE candidates ALTER COLUMN id_user DROP NOT NULL;").Error
 	_ = db.Exec("DROP INDEX IF EXISTS idx_election_user;").Error
 	_ = db.Exec("ALTER TABLE elections DROP CONSTRAINT IF EXISTS uni_elections_name;").Error
+	// Backfill idempoten: user lama yang sudah memiliki password_hash dianggap sudah aktif
+	_ = db.Exec("UPDATE users SET activated_at = created_at WHERE activated_at IS NULL AND password_hash <> '';").Error
 
 	// Migrasi data lama: Pastikan setiap election memiliki minimal satu question default
 	var existingElections []models.Election
@@ -104,12 +107,14 @@ func InitDB() *gorm.DB {
 		if err := config.ValidateAdminPassword(adminPassword); err != nil {
 			log.Fatalf("[FATAL KEAMANAN] Gagal membuat admin default: %v", err)
 		}
+		now := time.Now().UTC()
 		admin = models.User{
 			ID:           uuid.NewString(),
 			Name:         "Administrator",
 			Email:        &adminEmail,
 			PasswordHash: adminPassword,
 			Role:         "admin",
+			ActivatedAt:  &now,
 		}
 		if err := db.Create(&admin).Error; err != nil {
 			log.Fatalf("Gagal membuat admin default: %v", err)
